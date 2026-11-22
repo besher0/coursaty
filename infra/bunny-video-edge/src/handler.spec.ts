@@ -204,3 +204,89 @@ describe("rewritePlaylist", () => {
     expect(rewritePlaylist(input, gateway)).toBe(input);
   });
 });
+
+describe("lecture files", () => {
+  const fileId = "22222222-2222-4222-8222-222222222222";
+  const storageUrl = "https://storage.bunnycdn.com/zone/uploads/files/notes.pdf";
+  const fileConfig = { ...config, storageAccessKey: "storage-key" };
+
+  function fileNetwork(decision: Record<string, unknown> = {}, authStatus = 201) {
+    const calls: Request[] = [];
+    const fetchImpl = async (input: Request) => {
+      calls.push(input);
+      if (input.url.startsWith("https://api.example/internal/file-edge/authorize")) {
+        return new Response(
+          JSON.stringify({ allowed: true, sourceUrl: storageUrl, sourceAuth: "storage", ...decision }),
+          { status: authStatus, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("%PDF-1.7", {
+        status: 200,
+        headers: { "Content-Type": "application/pdf", "Cache-Control": "public, max-age=31536000" },
+      });
+    };
+    return { calls, fetchImpl };
+  }
+
+  function fileRequest(token?: string, path = `/files/${fileId}`, range?: string) {
+    const headers: Record<string, string> = {};
+    if (token) headers[SESSION_HEADER] = token;
+    if (range) headers.Range = range;
+    return new Request(`${gateway}${path}`, { headers });
+  }
+
+  it("serves the file from storage with the edge's own key, never cached", async () => {
+    const { calls, fetchImpl } = fileNetwork();
+
+    const response = await handleRequest(fileRequest("token", undefined, "bytes=0-99"), fileConfig, fetchImpl);
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("%PDF-1.7");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    const auth = await calls[0].json();
+    expect(auth).toEqual({ sessionToken: "token", method: "GET", fileId });
+    expect(calls[0].headers.get("X-Edge-Auth")).toBe("edge-secret");
+    const origin = calls[1];
+    expect(origin.url).toBe(storageUrl);
+    expect(origin.headers.get("AccessKey")).toBe("storage-key");
+    expect(origin.headers.get("Range")).toBe("bytes=0-99");
+    // The session token never reaches the origin.
+    expect(origin.headers.get(SESSION_HEADER)).toBeNull();
+  });
+
+  it("refuses a request without the session header or a token in the link", async () => {
+    const { calls, fetchImpl } = fileNetwork();
+
+    expect((await handleRequest(fileRequest(), fileConfig, fetchImpl)).status).toBe(403);
+    expect(
+      (await handleRequest(fileRequest("t", `/files/${fileId}?token=t`), fileConfig, fetchImpl)).status,
+    ).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses odd paths before asking the backend", async () => {
+    const { calls, fetchImpl } = fileNetwork();
+    for (const path of ["/files/", "/files/not-an-id", `/files/${fileId}/extra`, "/files/../x"]) {
+      expect((await handleRequest(fileRequest("t", path), fileConfig, fetchImpl)).status).toBe(403);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses what the backend refuses", async () => {
+    const denied = fileNetwork({}, 403);
+    expect((await handleRequest(fileRequest("t"), fileConfig, denied.fetchImpl)).status).toBe(403);
+    expect(denied.calls).toHaveLength(1);
+  });
+
+  it("refuses storage files when the script has no storage key", async () => {
+    const { fetchImpl } = fileNetwork();
+    expect((await handleRequest(fileRequest("t"), config, fetchImpl)).status).toBe(403);
+  });
+
+  it("reads a non-storage file as it is, without the key", async () => {
+    const { calls, fetchImpl } = fileNetwork({ sourceUrl: "https://files.example/a.pdf", sourceAuth: "none" });
+
+    expect((await handleRequest(fileRequest("t"), fileConfig, fetchImpl)).status).toBe(200);
+    expect(calls[1].headers.get("AccessKey")).toBeNull();
+  });
+});

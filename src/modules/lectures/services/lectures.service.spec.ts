@@ -567,6 +567,64 @@ describe('LecturesService media links and question ordering', () => {
   });
 });
 
+describe('lecture details for the Windows student app', () => {
+  function serviceWith(lecture: any) {
+    const prisma = {
+      lecture: { findUnique: jest.fn().mockResolvedValue(lecture) },
+    } as any;
+    const service = new LecturesService(prisma, {} as any);
+    jest.spyOn(service as any, 'getCourseAccess').mockResolvedValue({
+      hasAccess: true,
+      isOwnerOrAdmin: false,
+      isStudent: true,
+    });
+    return { service, prisma };
+  }
+
+  const lecture = () => ({
+    id: 'lecture-1',
+    title: 'الدرس 1',
+    course: {
+      id: 'course-1',
+      imageUrl: null,
+      teacher: {
+        id: 'teacher-1',
+        name: 'Teacher',
+        description: null,
+        image: null,
+        instagramUrl: null,
+        _count: { teacherLikes: 0 },
+      },
+    },
+    files: [{ id: 'file-1', fileName: 'notes.pdf', fileUrl: 'u', isFree: false }],
+    questions: [{ id: 'q-1', options: [] }],
+  });
+
+  it('never reads the videos and returns files and quizzes', async () => {
+    const { service, prisma } = serviceWith(lecture());
+
+    const result: any = await service.getLectureDetails(
+      'lecture-1',
+      { userId: 'user-1', type: 'STUDENT' },
+      undefined,
+      { includeVideos: false },
+    );
+
+    expect(prisma.lecture.findUnique.mock.calls[0][0].include).not.toHaveProperty('videos');
+    expect(result.videos).toEqual([]);
+    expect(result.files).toHaveLength(1);
+    expect(result.questions).toHaveLength(1);
+  });
+
+  it('still reads the videos for the phone app', async () => {
+    const { service, prisma } = serviceWith({ ...lecture(), videos: [] });
+
+    await service.getLectureDetails('lecture-1');
+
+    expect(prisma.lecture.findUnique.mock.calls[0][0].include).toHaveProperty('videos');
+  });
+});
+
 describe('LecturesService TUS video completion safeguards', () => {
   const bunnyVideoId = '11111111-1111-4111-8111-111111111111';
   const streamPlayUrl = `https://video.bunnycdn.com/play/123/${bunnyVideoId}`;

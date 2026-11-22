@@ -912,6 +912,26 @@ export class BunnyService {
     return `https://${this.storagePublicHost}/${path}`;
   }
 
+  /**
+   * The Storage API address of a file uploaded to our storage zone (its
+   * public CDN URL → `https://storage.bunnycdn.com/<zone>/<path>`), or null for
+   * any other URL. The file gateway reads protected files there with the
+   * storage key it holds itself; the key never leaves the server or the edge.
+   */
+  storageApiUrlForPublicUrl(url?: string | null): string | null {
+    const parsed = this.parseUrl(url ?? "");
+    if (!parsed) return null;
+    const ourHosts = new Set(
+      [this.storagePublicHost, `${this.storageZone}.b-cdn.net`]
+        .filter(Boolean)
+        .map((host) => host.toLowerCase()),
+    );
+    if (!ourHosts.has(parsed.host.toLowerCase())) return null;
+    const path = parsed.pathname.replace(/^\/+/, "");
+    if (!path || path.includes("..")) return null;
+    return `https://${this.storageHost}/${this.storageZone}/${path}`;
+  }
+
   async deleteStorageFile(path: string): Promise<void> {
     const normalizedPath = String(path || "").replace(/^\/+/, "");
     if (!normalizedPath) return;

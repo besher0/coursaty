@@ -80,8 +80,113 @@ describe('student single-device login', () => {
 
     expect(error.getStatus()).toBe(403);
     expect(errorCodeOf(error)).toBe('AUTH_STUDENT_DEVICE_LOCKED');
-    expect((error.getResponse() as any).message).toContain('جهاز آخر');
+    expect((error.getResponse() as any).message).toContain('هاتف آخر');
     expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
+  describe('one phone and one Windows PC', () => {
+    it('binds a first PC beside the bound phone', async () => {
+      const { service, jwt, prisma } = loginService({ loginDeviceId: 'android_A' });
+
+      await service.login({ ...credentials, loginDeviceId: 'windows_PC1' });
+
+      expect(prisma.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'user-1', loginDesktopDeviceId: null },
+        data: {
+          loginDesktopDeviceId: 'windows_PC1',
+          loginDesktopDeviceBoundAt: expect.any(Date),
+        },
+      });
+      expect(jwt.signAsync).toHaveBeenCalledWith({
+        sub: 'user-1',
+        type: 'STUDENT',
+        did: 'windows_PC1',
+      });
+    });
+
+    it('binds a first phone beside the bound PC (account made on Windows)', async () => {
+      const { service, prisma } = loginService({
+        loginDeviceId: null,
+        loginDesktopDeviceId: 'windows_PC1',
+      });
+
+      await service.login({ ...credentials, loginDeviceId: 'android_A' });
+
+      expect(prisma.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'user-1', loginDeviceId: null },
+        data: { loginDeviceId: 'android_A', loginDeviceBoundAt: expect.any(Date) },
+      });
+    });
+
+    it('lets the bound PC sign in again', async () => {
+      const { service, prisma } = loginService({
+        loginDeviceId: 'android_A',
+        loginDesktopDeviceId: 'windows_PC1',
+      });
+
+      await service.login({ ...credentials, loginDeviceId: 'windows_PC1' });
+
+      expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a second PC with the PC message', async () => {
+      const { service, jwt } = loginService({
+        loginDeviceId: 'android_A',
+        loginDesktopDeviceId: 'windows_PC1',
+      });
+
+      const error = await service
+        .login({ ...credentials, loginDeviceId: 'windows_PC2' })
+        .catch((e) => e);
+
+      expect(error.getStatus()).toBe(403);
+      expect(errorCodeOf(error)).toBe('AUTH_STUDENT_DEVICE_LOCKED');
+      expect((error.getResponse() as any).message).toContain('حاسوب آخر');
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('still refuses a second phone when a PC is bound too', async () => {
+      const { service } = loginService({
+        loginDeviceId: 'android_A',
+        loginDesktopDeviceId: 'windows_PC1',
+      });
+
+      const error = await service
+        .login({ ...credentials, loginDeviceId: 'ios_B' })
+        .catch((e) => e);
+
+      expect(errorCodeOf(error)).toBe('AUTH_STUDENT_DEVICE_LOCKED');
+    });
+
+    it('never records a phone-only second id for a PC', async () => {
+      const { service, prisma } = loginService({ loginDeviceId: 'android_A' });
+
+      await service.login({
+        ...credentials,
+        loginDeviceId: 'windows_PC1',
+        loginDeviceAltId: 'android-drm_X',
+      });
+
+      expect(prisma.user.updateMany.mock.calls[0][0].data).not.toHaveProperty(
+        'loginDeviceAltId',
+      );
+    });
+
+    it('never returns the bound PC to the client', async () => {
+      const { service } = loginService({
+        loginDeviceId: 'android_A',
+        loginDesktopDeviceId: 'windows_PC1',
+        loginDesktopDeviceBoundAt: new Date(),
+      });
+
+      const result = await service.login({
+        ...credentials,
+        loginDeviceId: 'windows_PC1',
+      });
+
+      expect(result.user).not.toHaveProperty('loginDesktopDeviceId');
+      expect(result.user).not.toHaveProperty('loginDesktopDeviceBoundAt');
+    });
   });
 
   describe('same phone after a change of signing key', () => {
@@ -403,6 +508,53 @@ describe('student sessions on other devices', () => {
     expect(errorCodeOf(error)).toBe('AUTH_SESSION_DEVICE_MISMATCH');
   });
 
+  describe('with a phone and a Windows PC', () => {
+    const both = {
+      ...student,
+      loginDeviceId: 'android_A',
+      loginDesktopDeviceId: 'windows_PC1',
+    };
+
+    it('accepts the PC session and the phone session', async () => {
+      await expect(
+        strategyFor(both).strategy.validate(request('windows_PC1'), {
+          sub: 'user-1',
+          did: 'windows_PC1',
+          iat: nowSeconds(),
+        }),
+      ).resolves.toEqual({ userId: 'user-1', type: 'STUDENT' });
+      await expect(
+        strategyFor(both).strategy.validate(request('android_A'), {
+          sub: 'user-1',
+          did: 'android_A',
+          iat: nowSeconds(),
+        }),
+      ).resolves.toEqual({ userId: 'user-1', type: 'STUDENT' });
+    });
+
+    it('ends a session of another PC', async () => {
+      const error = await strategyFor(both)
+        .strategy.validate(request('windows_PC2'), {
+          sub: 'user-1',
+          did: 'windows_PC2',
+          iat: nowSeconds(),
+        })
+        .catch((e) => e);
+      expect(error.getStatus()).toBe(401);
+    });
+
+    it('ends the PC token copied to a phone', async () => {
+      const error = await strategyFor(both)
+        .strategy.validate(request('android_A'), {
+          sub: 'user-1',
+          did: 'windows_PC1',
+          iat: nowSeconds(),
+        })
+        .catch((e) => e);
+      expect(error.getStatus()).toBe(401);
+    });
+  });
+
   describe('sessions from before device binding (no device in the token)', () => {
     it('bind the first device that uses them, keeping the student signed in', async () => {
       const { strategy, prisma } = strategyFor({ ...student, loginDeviceId: null });
@@ -568,6 +720,7 @@ describe('admin login device reset', () => {
       student: { findFirst: jest.fn().mockResolvedValue(student) },
       user: { findMany: jest.fn().mockResolvedValue(users), updateMany: updateMany() },
       videoPlaybackSession: { updateMany: updateMany() },
+      fileAccessSession: { updateMany: updateMany() },
       studentDevice: { updateMany: updateMany() },
       offlineVideoLicense: { updateMany: updateMany() },
       $transaction: jest.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
@@ -590,6 +743,8 @@ describe('admin login device reset', () => {
         loginDeviceId: null,
         loginDeviceAltId: null,
         loginDeviceBoundAt: null,
+        loginDesktopDeviceId: null,
+        loginDesktopDeviceBoundAt: null,
         loginDeviceResetAt: expect.any(Date),
       },
     });
@@ -602,6 +757,10 @@ describe('admin login device reset', () => {
 
     const open = { userId: { in: ['user-1'] }, revokedAt: null };
     expect(prisma.videoPlaybackSession.updateMany).toHaveBeenCalledWith({
+      where: open,
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(prisma.fileAccessSession.updateMany).toHaveBeenCalledWith({
       where: open,
       data: { revokedAt: expect.any(Date) },
     });

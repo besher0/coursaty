@@ -17,6 +17,10 @@ import {
   normalizeLoginDeviceId,
   studentDeviceIdRequired,
   studentDeviceLocked,
+  boundLoginDeviceFor,
+  freeLoginDeviceSlot,
+  isDesktopLoginDeviceId,
+  loginDeviceSlotData,
 } from '../student-device-lock';
 
 type RegisterTeacherAffiliationInput = {
@@ -222,16 +226,17 @@ export class AuthService {
   }
 
   /**
-   * Students sign in from one device only: the one bound at registration, or
-   * for older accounts the first device that signs in. Returns the device id
-   * to embed in the token (`did`), or null when no id was sent and the lock is
-   * not enforced.
+   * Students sign in from one phone and one Windows PC: the id says which
+   * (see isDesktopLoginDeviceId), and that slot must be free or hold this
+   * device. Returns the device id to embed in the token (`did`), or null when
+   * no id was sent and the lock is not enforced.
    */
   private async claimStudentLoginDevice(
     user: {
       id: string;
       loginDeviceId?: string | null;
       loginDeviceAltId?: string | null;
+      loginDesktopDeviceId?: string | null;
       loginDeviceExempt?: boolean;
     },
     requested?: string,
@@ -241,7 +246,9 @@ export class AuthService {
     if (user.loginDeviceExempt) return null;
 
     const deviceId = normalizeLoginDeviceId(requested);
-    const altId = normalizeLoginDeviceId(requestedAltId);
+    const desktop = isDesktopLoginDeviceId(deviceId);
+    // The signing-independent second id only exists for phones.
+    const altId = desktop ? null : normalizeLoginDeviceId(requestedAltId);
     const enforced = isStudentDeviceLockEnforced(this.config);
     if (!deviceId) {
       // Older app versions do not send a device id and cannot be bound.
@@ -249,23 +256,23 @@ export class AuthService {
       return null;
     }
 
-    let boundDeviceId = user.loginDeviceId ?? null;
+    let boundDeviceId = boundLoginDeviceFor(user, deviceId);
     if (!boundDeviceId) {
       const claimed = await this.prisma.user.updateMany({
-        where: { id: user.id, loginDeviceId: null },
-        data: this.loginDeviceBinding(deviceId, altId),
+        where: { id: user.id, ...freeLoginDeviceSlot(deviceId) },
+        data: loginDeviceSlotData(deviceId, altId),
       });
       if (claimed.count === 1) return deviceId;
-      // Another device bound the account at the same moment.
+      // Another device of the same kind bound the account at the same moment.
       const current = await this.prisma.user.findUnique({
         where: { id: user.id },
-        select: { loginDeviceId: true },
+        select: { loginDeviceId: true, loginDesktopDeviceId: true },
       });
-      boundDeviceId = current?.loginDeviceId ?? null;
+      boundDeviceId = current ? boundLoginDeviceFor(current, deviceId) : null;
     }
 
     if (boundDeviceId === deviceId) {
-      // Accounts bound before the second id existed learn it here, so a later
+      // Phones bound before the second id existed learn it here, so a later
       // change of signing key is recognised.
       if (altId && user.loginDeviceAltId !== altId) {
         await this.prisma.user.update({
@@ -292,9 +299,9 @@ export class AuthService {
       }
     }
 
-    if (enforced) throw studentDeviceLocked();
+    if (enforced) throw studentDeviceLocked(deviceId);
     this.logger.warn(
-      `student login from a second device allowed (STUDENT_SINGLE_DEVICE_ENFORCE=false) userId=${user.id}`,
+      `student login from a second ${desktop ? 'PC' : 'phone'} allowed (STUDENT_SINGLE_DEVICE_ENFORCE=false) userId=${user.id}`,
     );
     return deviceId;
   }
@@ -304,17 +311,16 @@ export class AuthService {
     return userableType === 'STUDENT' ? normalizeLoginDeviceId(requested) : null;
   }
 
+  /** The creating device's slot (phone or PC); nothing without a device. */
   private loginDeviceBinding(
     loginDeviceId: string | null,
     loginDeviceAltId?: string | null,
   ) {
-    return loginDeviceId
-      ? {
-          loginDeviceId,
-          loginDeviceBoundAt: new Date(),
-          ...(loginDeviceAltId ? { loginDeviceAltId } : {}),
-        }
-      : {};
+    if (!loginDeviceId) return {};
+    return loginDeviceSlotData(
+      loginDeviceId,
+      isDesktopLoginDeviceId(loginDeviceId) ? null : loginDeviceAltId,
+    );
   }
 
   private tokenPayload(
@@ -341,6 +347,8 @@ export class AuthService {
       loginDeviceBoundAt: _loginDeviceBoundAt,
       loginDeviceResetAt: _loginDeviceResetAt,
       loginDeviceExempt: _loginDeviceExempt,
+      loginDesktopDeviceId: _loginDesktopDeviceId,
+      loginDesktopDeviceBoundAt: _loginDesktopDeviceBoundAt,
       ...safeUser
     } = user;
     return {

@@ -5,8 +5,11 @@ import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
+  boundLoginDeviceFor,
+  freeLoginDeviceSlot,
   isStudentDeviceLockEnforced,
   LOGIN_DEVICE_HEADER,
+  loginDeviceSlotData,
   normalizeLoginDeviceId,
   studentSessionDeviceMismatch,
 } from '../student-device-lock';
@@ -14,6 +17,7 @@ import {
 type StudentSessionUser = {
   id: string;
   loginDeviceId: string | null;
+  loginDesktopDeviceId: string | null;
   loginDeviceResetAt: Date | null;
 };
 
@@ -39,6 +43,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         userableType: true,
         status: true,
         loginDeviceId: true,
+        loginDesktopDeviceId: true,
         loginDeviceResetAt: true,
         loginDeviceExempt: true,
       },
@@ -60,7 +65,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   /**
-   * A student session works only on the account's bound device:
+   * A student session works only on a bound device of the account (its phone
+   * or its Windows PC, by the kind of id — see isDesktopLoginDeviceId):
    * - tokens from login carry the device (`did`), which must be the bound one;
    * - sessions from before device binding carry none: the first device that
    *   uses one (the app's device header) becomes the bound device, so a student
@@ -87,7 +93,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (tokenDeviceId) {
       if (
-        tokenDeviceId !== user.loginDeviceId ||
+        tokenDeviceId !== boundLoginDeviceFor(user, tokenDeviceId) ||
         (requestDeviceId && requestDeviceId !== tokenDeviceId)
       ) {
         throw studentSessionDeviceMismatch();
@@ -96,24 +102,26 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     if (!requestDeviceId) throw studentSessionDeviceMismatch();
-    if (user.loginDeviceId) {
-      if (requestDeviceId !== user.loginDeviceId) {
-        throw studentSessionDeviceMismatch();
-      }
+    const bound = boundLoginDeviceFor(user, requestDeviceId);
+    if (bound) {
+      if (requestDeviceId !== bound) throw studentSessionDeviceMismatch();
       return;
     }
 
     const claimed = await this.prisma.user.updateMany({
-      where: { id: user.id, loginDeviceId: null },
-      data: { loginDeviceId: requestDeviceId, loginDeviceBoundAt: new Date() },
+      where: { id: user.id, ...freeLoginDeviceSlot(requestDeviceId) },
+      data: loginDeviceSlotData(requestDeviceId),
     });
     if (claimed.count === 1) return;
-    // Another device bound the account at the same moment.
+    // Another device of the same kind bound the account at the same moment.
     const current = await this.prisma.user.findUnique({
       where: { id: user.id },
-      select: { loginDeviceId: true },
+      select: { loginDeviceId: true, loginDesktopDeviceId: true },
     });
-    if (current?.loginDeviceId !== requestDeviceId) {
+    if (
+      !current ||
+      boundLoginDeviceFor(current, requestDeviceId) !== requestDeviceId
+    ) {
       throw studentSessionDeviceMismatch();
     }
   }

@@ -1,19 +1,28 @@
 /**
- * Coursaty video gateway (Bunny Edge Script), kept free of the Bunny SDK so it
- * can be unit tested. Every media request (master playlist, quality playlists,
- * segments, keys) must carry the session header; the backend decides and signs
- * the Bunny origin URL, which never leaves the edge.
+ * Coursaty media gateway (Bunny Edge Script), kept free of the Bunny SDK so it
+ * can be unit tested. Every request must carry the session header; the backend
+ * decides and names the origin, which never leaves the edge.
+ * - Videos (`/<bunnyVideoId>/…`): master and quality playlists, segments, keys.
+ * - Lecture files (`/files/<fileId>`): read from Bunny Storage with the storage
+ *   key this script holds (the backend never sends it).
  */
 export const SESSION_HEADER = "X-Coursaty-Playback-Session";
 
 export type EdgeConfig = {
   backendBaseUrl: string;
   edgeSecret: string;
+  /** Bunny Storage API key (lecture files). Files are refused without it. */
+  storageAccessKey?: string;
 };
 
 export type FetchLike = (input: Request) => Promise<Response>;
 
-type AuthorizeDecision = { allowed?: boolean; sourceUrl?: string };
+type AuthorizeDecision = {
+  allowed?: boolean;
+  sourceUrl?: string;
+  /** Files: "storage" when the edge must add its Storage API key. */
+  sourceAuth?: "storage" | "none";
+};
 
 export async function handleRequest(
   request: Request,
@@ -36,6 +45,9 @@ export async function handleRequest(
   }
 
   const segments = url.pathname.split("/").filter(Boolean);
+  if (segments[0] === "files") {
+    return handleFileRequest(request, url, segments, sessionToken, config, fetchImpl);
+  }
   const bunnyVideoId = segments[0] ?? "";
   if (!isSafeMediaPath(url.pathname, bunnyVideoId)) return forbidden();
 
@@ -71,6 +83,53 @@ export async function handleRequest(
     }),
   );
   return finalizeResponse(origin, url);
+}
+
+/** `/files/<fileId>`: one lecture file, read through the session. */
+async function handleFileRequest(
+  request: Request,
+  url: URL,
+  segments: string[],
+  sessionToken: string,
+  config: EdgeConfig,
+  fetchImpl: FetchLike,
+): Promise<Response> {
+  const fileId = segments[1] ?? "";
+  if (segments.length !== 2 || !isSafeFileId(fileId)) return forbidden();
+
+  const backendBaseUrl = config.backendBaseUrl.replace(/\/+$/, "");
+  let decision: AuthorizeDecision;
+  try {
+    const authResponse = await fetchImpl(
+      new Request(`${backendBaseUrl}/internal/file-edge/authorize`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Edge-Auth": config.edgeSecret,
+        },
+        body: JSON.stringify({ sessionToken, method: request.method, fileId }),
+      }),
+    );
+    if (!authResponse.ok) return forbidden();
+    decision = (await authResponse.json()) as AuthorizeDecision;
+  } catch {
+    return forbidden();
+  }
+  if (!decision.allowed || !decision.sourceUrl) return forbidden();
+
+  const headers = filterOriginHeaders(request.headers);
+  if (decision.sourceAuth === "storage") {
+    if (!config.storageAccessKey) return forbidden();
+    headers.set("AccessKey", config.storageAccessKey);
+  }
+  const origin = await fetchImpl(
+    new Request(decision.sourceUrl, { method: request.method, headers }),
+  );
+  return finalizeResponse(origin, url);
+}
+
+export function isSafeFileId(fileId: string): boolean {
+  return /^[0-9a-fA-F-]{36}$/.test(fileId);
 }
 
 async function finalizeResponse(origin: Response, requestUrl: URL) {

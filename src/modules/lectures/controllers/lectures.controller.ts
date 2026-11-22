@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors, VERSION_NEUTRAL } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { LecturesService } from '../services/lectures.service';
@@ -58,6 +58,23 @@ export class LecturesController {
     return this.lectures.getLectureDetails(lectureId, req?.user, deviceId);
   }
 
+  @Get(':lectureId/desktop-details')
+  @ApiOperation({
+    summary:
+      'Lecture details for the Windows student app: files and automated questions only (no videos)',
+  })
+  @ApiQuery({ name: 'deviceId', required: false, description: 'Optional guest device id' })
+  @UseGuards(OptionalJwtAuthGuard)
+  getDesktopDetails(
+    @Param('lectureId', new ParseUUIDPipe({ version: '4' })) lectureId: string,
+    @Query('deviceId') deviceId?: string,
+    @Req() req?: any,
+  ) {
+    return this.lectures.getLectureDetails(lectureId, req?.user, deviceId, {
+      includeVideos: false,
+    });
+  }
+
   @Patch(':lectureId')
   @ApiOperation({ summary: 'Update lecture' })
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -105,6 +122,20 @@ export class LecturesController {
   @Roles('TEACHER', 'ADMIN')
   createFile(@Body() dto: CreateLectureFileDto, @Req() req: any) {
     return this.lectures.createLectureFile(dto, req.user);
+  }
+
+  @Post('files/:fileId/access-session')
+  @ApiOperation({
+    summary:
+      'Permission to read one lecture file (gateway URL + short-lived token for X-Coursaty-Playback-Session)',
+  })
+  @UseGuards(OptionalJwtAuthGuard)
+  createFileAccessSession(
+    @Param('fileId', new ParseUUIDPipe({ version: '4' })) fileId: string,
+    @Body() body?: { deviceId?: string },
+    @Req() req?: any,
+  ) {
+    return this.lectures.createFileAccessSession(fileId, req?.user, body?.deviceId);
   }
 
   @Delete('files/:id')
@@ -291,5 +322,26 @@ export class LecturesController {
   @Roles('TEACHER', 'ADMIN')
   deleteQuestion(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Req() req: any) {
     return this.lectures.deleteQuestion(id, req.user);
+  }
+}
+
+@ApiTags('internal-file-edge')
+// Called by the Bunny edge script, not the app: keeps its unversioned path.
+@Controller({ path: 'internal/file-edge', version: VERSION_NEUTRAL })
+export class InternalFileEdgeController {
+  constructor(private readonly lectures: LecturesService) {}
+
+  @Post('authorize')
+  @ApiOperation({ summary: 'Authorize Bunny Edge lecture file fetches' })
+  authorize(
+    @Headers('x-edge-auth') edgeSecret: string | undefined,
+    @Body() body: any,
+  ) {
+    return this.lectures.authorizeFileEdgeRequest({
+      edgeSecret,
+      sessionToken: body?.sessionToken,
+      method: body?.method,
+      fileId: body?.fileId,
+    });
   }
 }

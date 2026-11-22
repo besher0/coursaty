@@ -259,6 +259,23 @@ describe("VideosService protected sessions", () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it("gives a student no video session on a Windows PC", async () => {
+    const { service, prisma } = createService();
+
+    const error = await service
+      .createPlaybackSession(
+        "video-1",
+        { deviceId: "windows_PC1" },
+        { userId: "user-1", type: "STUDENT" },
+      )
+      .catch((e) => e);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(errorCodeOf(error)).toBe("VIDEO_DESKTOP_UNAVAILABLE");
+    // Refused before the video is even read.
+    expect(prisma.video.findUnique).not.toHaveBeenCalled();
+  });
+
   it("rejects missing videos", async () => {
     const { service } = createService({ video: null });
 

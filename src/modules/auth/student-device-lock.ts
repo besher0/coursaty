@@ -2,8 +2,11 @@ import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 /**
- * Students may sign in from a single device: the one the account was created
- * on (accounts created before device binding are bound by their first login).
+ * Students may sign in from one phone and one Windows PC: each is bound the
+ * first time it is used (at registration or at the first login), and a second
+ * phone or a second PC is refused. The phone is `User.loginDeviceId`, the PC
+ * `User.loginDesktopDeviceId`; the app's id says which one it is (Windows ids
+ * start with `windows_`, see isDesktopLoginDeviceId).
  * Teachers and admins are not affected, nor are students with
  * `User.loginDeviceExempt` (test accounts), who may use any device.
  *
@@ -28,18 +31,54 @@ export function isStudentDeviceLockEnforced(config?: ConfigService) {
   return !['false', '0', 'off', 'no'].includes(raw);
 }
 
+/** The Windows app's device ids start with `windows_` (phones: `android_`, `ios_`). */
+export const DESKTOP_LOGIN_DEVICE_PREFIX = 'windows_';
+
+export function isDesktopLoginDeviceId(deviceId?: string | null) {
+  return !!deviceId && deviceId.startsWith(DESKTOP_LOGIN_DEVICE_PREFIX);
+}
+
+/** The bound id of the slot [deviceId] belongs to (phone or PC). */
+export function boundLoginDeviceFor(
+  user: { loginDeviceId?: string | null; loginDesktopDeviceId?: string | null },
+  deviceId: string,
+) {
+  return isDesktopLoginDeviceId(deviceId)
+    ? (user.loginDesktopDeviceId ?? null)
+    : (user.loginDeviceId ?? null);
+}
+
+/** Prisma fields binding [deviceId] to its slot (phone or PC). */
+export function loginDeviceSlotData(deviceId: string, altId?: string | null) {
+  return isDesktopLoginDeviceId(deviceId)
+    ? { loginDesktopDeviceId: deviceId, loginDesktopDeviceBoundAt: new Date() }
+    : {
+        loginDeviceId: deviceId,
+        loginDeviceBoundAt: new Date(),
+        ...(altId ? { loginDeviceAltId: altId } : {}),
+      };
+}
+
+/** `where` matching an account whose slot for [deviceId] is still free. */
+export function freeLoginDeviceSlot(deviceId: string) {
+  return isDesktopLoginDeviceId(deviceId)
+    ? { loginDesktopDeviceId: null }
+    : { loginDeviceId: null };
+}
+
 export function normalizeLoginDeviceId(value?: unknown) {
   const deviceId = typeof value === 'string' ? value.trim() : '';
   return deviceId.length > 0 ? deviceId : null;
 }
 
-export function studentDeviceLocked() {
+export function studentDeviceLocked(deviceId?: string | null) {
   return new ForbiddenException({
     statusCode: 403,
     error: StudentDeviceErrorCode.DEVICE_LOCKED,
     code: StudentDeviceErrorCode.DEVICE_LOCKED,
-    message:
-      'هذا الحساب مسجّل على جهاز آخر. لا يمكن تسجيل الدخول إلا من الجهاز الذي أُنشئ عليه الحساب',
+    message: isDesktopLoginDeviceId(deviceId)
+      ? 'هذا الحساب مسجّل على حاسوب آخر. يمكن استخدام الحساب على حاسوب واحد وهاتف واحد فقط'
+      : 'هذا الحساب مسجّل على هاتف آخر. يمكن استخدام الحساب على هاتف واحد وحاسوب واحد فقط',
   });
 }
 

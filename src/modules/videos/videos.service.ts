@@ -24,6 +24,7 @@ import {
   verify,
 } from "crypto";
 import { PrismaService } from "@/prisma/prisma.service";
+import { isDesktopLoginDeviceId } from "@/modules/auth/student-device-lock";
 import { BunnyService } from "@/shared/bunny/bunny.service";
 import {
   PlaybackChallengeDto,
@@ -940,6 +941,14 @@ export class VideosService {
     const deviceId = this.normalizeDeviceId(dto.deviceId);
     const { userId, studentId, loginDeviceId, anyDevice } =
       await this.resolveStudentUser(user);
+    // The Windows student app has no videos (files and quizzes only); even an
+    // exempt account gets no video session on a PC.
+    if (isDesktopLoginDeviceId(deviceId)) {
+      throw videoForbidden(
+        VideoErrorCode.DESKTOP_UNAVAILABLE,
+        "الفيديوهات غير متاحة على نسخة الويندوز",
+      );
+    }
 
     const video = await this.prisma.video.findUnique({
       where: { id: String(videoId) },

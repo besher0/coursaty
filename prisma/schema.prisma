@@ -90,12 +90,18 @@ model User {
   loginDeviceResetAt DateTime?
   /// Students only: may sign in and play videos on any device (test accounts).
   loginDeviceExempt  Boolean   @default(false)
+  /// Students only: the Windows PC allowed to sign in, besides the phone in
+  /// `loginDeviceId` (one phone and one PC per student; ids starting with
+  /// `windows_`, see auth/student-device-lock.ts).
+  loginDesktopDeviceId      String?
+  loginDesktopDeviceBoundAt DateTime?
 
   videoInteractions    VideoInteraction[]
   createdNotifications Notification[]     @relation("CreatedNotifications")
   studentDevices       StudentDevice[]
   offlineVideoLicenses OfflineVideoLicense[]
   playbackSessions     VideoPlaybackSession[]
+  fileAccessSessions   FileAccessSession[]
 
   @@index([userableId, userableType])
 }
@@ -704,8 +710,31 @@ model LectureFile {
 
   lecture Lecture @relation(fields: [lectureId], references: [id])
 
+  accessSessions FileAccessSession[]
+
   @@index([lectureId])
   @@index([sortOrder])
+}
+
+/// A short-lived permission to read one lecture file through the edge gateway
+/// (files are not public: see lectures/file-access). Only the SHA-256 of the
+/// token is stored; the app sends the token in X-Coursaty-Playback-Session.
+model FileAccessSession {
+  id              String    @id @default(uuid())
+  accessTokenHash String    @unique
+  userId          String?
+  deviceId        String?
+  fileId          String
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  user User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file LectureFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([fileId])
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Question {

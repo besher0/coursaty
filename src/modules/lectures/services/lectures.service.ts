@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "@/prisma/prisma.service";
@@ -22,9 +23,12 @@ import { InitTusVideoUploadDto } from "../dtos/init-tus-video-upload.dto";
 import { CompleteTusVideoUploadDto } from "../dtos/complete-tus-video-upload.dto";
 import { RefreshTusVideoUploadDto } from "../dtos/refresh-tus-video-upload.dto";
 import { UploadLectureFileDto } from "../dtos/upload-lecture-file.dto";
-import { randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import * as path from "path";
 import { assertBunnyVideoWritableBy } from "@/shared/bunny/bunny-video-ownership";
+
+/** The session header the apps send to the file gateway (same as videos'). */
+export const FILE_ACCESS_HEADER = "X-Coursaty-Playback-Session";
 
 @Injectable()
 export class LecturesService {
@@ -519,11 +523,18 @@ export class LecturesService {
     return this.assertCourseOwnership(user, lecture.courseId);
   }
 
+  /**
+   * A lesson's files, videos and quizzes. `includeVideos: false` is the
+   * Windows student app (files and quizzes only): videos are not even read,
+   * and `videos` comes back empty.
+   */
   async getLectureDetails(
     lectureId: string,
     user?: { userId: string | number; type: string },
     deviceId?: string,
+    options: { includeVideos?: boolean } = {},
   ) {
+    const includeVideos = options.includeVideos ?? true;
     let lecture: any | null;
     try {
       lecture = await this.prisma.lecture.findUnique({
@@ -555,20 +566,24 @@ export class LecturesService {
               { id: "asc" },
             ],
           },
-          videos: {
-            orderBy: [
-              { sortOrder: { sort: "asc", nulls: "last" } },
-              { id: "asc" },
-            ],
-            include: {
-              segments: {
-                orderBy: [
-                  { sortOrder: { sort: "asc", nulls: "last" } },
-                  { startSeconds: "asc" },
-                ],
-              },
-            },
-          },
+          ...(includeVideos
+            ? {
+                videos: {
+                  orderBy: [
+                    { sortOrder: { sort: "asc", nulls: "last" } },
+                    { id: "asc" },
+                  ],
+                  include: {
+                    segments: {
+                      orderBy: [
+                        { sortOrder: { sort: "asc", nulls: "last" } },
+                        { startSeconds: "asc" },
+                      ],
+                    },
+                  },
+                },
+              }
+            : {}),
           questions: {
             orderBy: [
               { sortOrder: { sort: "asc", nulls: "last" } },
@@ -619,10 +634,14 @@ export class LecturesService {
             select: this.getLectureFileFallbackSelect(),
             orderBy: [{ id: "asc" }],
           },
-          videos: {
-            select: this.getVideoWithSegmentsFallbackSelect(),
-            orderBy: [{ id: "asc" }],
-          },
+          ...(includeVideos
+            ? {
+                videos: {
+                  select: this.getVideoWithSegmentsFallbackSelect(),
+                  orderBy: [{ id: "asc" }],
+                },
+              }
+            : {}),
           questions: {
             orderBy: [
               { sortOrder: { sort: "asc", nulls: "last" } },
@@ -642,6 +661,7 @@ export class LecturesService {
     }
 
     if (!lecture) throw new NotFoundException("الدرس غير موجود");
+    if (!includeVideos) lecture.videos = [];
 
     const teacher = lecture.course.teacher
       ? {
@@ -681,11 +701,9 @@ export class LecturesService {
         teacher,
         hasVideosSortOrder,
         hasFilesSortOrder,
-        files: lecture.files.map((file) => ({
-          ...file,
-          fileUrl: file.isFree ? file.fileUrl : null,
-          locked: !file.isFree,
-        })),
+        files: lecture.files.map((file) =>
+          this.mapFileForClient(file, { locked: !file.isFree }),
+        ),
         videos: await this.mapVideosForPlayback(lecture.videos, false),
         questions: lecture.questions,
       };
@@ -705,13 +723,182 @@ export class LecturesService {
       teacher,
       hasVideosSortOrder,
       hasFilesSortOrder,
-      files: lecture.files.map((file) => ({
-        ...file,
-        locked: false,
-      })),
+      files: lecture.files.map((file) =>
+        this.mapFileForClient(file, { locked: false }),
+      ),
       videos: await this.mapVideosForPlayback(lecture.videos, true),
       questions: lecture.questions,
     };
+  }
+
+  /**
+   * A lecture file as the apps see it. With the file gateway on, no file URL
+   * is ever sent: the app asks for an access session (createFileAccessSession)
+   * and reads the file through the gateway. Off (rollout), free or unlocked
+   * files keep their stored URL as before.
+   */
+  private mapFileForClient(file: any, options: { locked: boolean }) {
+    if (this.isFileGatewayEnabled()) {
+      return { ...file, fileUrl: null, accessMode: "session", locked: options.locked };
+    }
+    return {
+      ...file,
+      fileUrl: options.locked ? null : file.fileUrl,
+      accessMode: "direct",
+      locked: options.locked,
+    };
+  }
+
+  /** On when FILE_EDGE_GATEWAY_ENABLED is true/1/on/yes. */
+  isFileGatewayEnabled() {
+    const raw = String(process.env.FILE_EDGE_GATEWAY_ENABLED ?? "")
+      .trim()
+      .toLowerCase();
+    return ["true", "1", "on", "yes"].includes(raw);
+  }
+
+  /**
+   * Permission to read one lecture file. Same rules as the lesson page: free
+   * files for anyone, the others for subscribers, the owner teacher and
+   * admins. With the gateway on, returns the gateway URL and a short-lived
+   * token to send in the `X-Coursaty-Playback-Session` header (a copied link
+   * is useless); off, the stored URL itself.
+   */
+  async createFileAccessSession(
+    fileId: string,
+    user?: { userId: string | number; type: string },
+    deviceId?: string,
+  ) {
+    const file = await this.prisma.lectureFile.findUnique({
+      where: { id: String(fileId) },
+      select: {
+        id: true,
+        fileName: true,
+        fileUrl: true,
+        isFree: true,
+        lecture: { select: { courseId: true } },
+      },
+    });
+    if (!file) throw new NotFoundException("الملف غير موجود");
+
+    if (!file.isFree) {
+      const { hasAccess, isOwnerOrAdmin } = await this.getCourseAccess(
+        user,
+        file.lecture.courseId,
+        deviceId,
+      );
+      if (!hasAccess && !isOwnerOrAdmin) {
+        throw new ForbiddenException("هذا الملف متاح للمشتركين في الكورس فقط");
+      }
+    }
+
+    if (!this.isFileGatewayEnabled()) {
+      return {
+        fileId: file.id,
+        url: file.fileUrl,
+        accessToken: null,
+        accessHeader: null,
+        expiresAt: null,
+        protected: false,
+      };
+    }
+
+    const gatewayBase = (
+      process.env.FILE_GATEWAY_BASE_URL ||
+      process.env.VIDEO_GATEWAY_BASE_URL ||
+      ""
+    ).replace(/\/+$/, "");
+    if (!gatewayBase) {
+      throw new BadGatewayException("بوابة الملفات غير مهيأة");
+    }
+
+    const accessToken = randomBytes(32).toString("base64url");
+    const ttlSeconds = this.readPositiveIntEnv(
+      "FILE_ACCESS_SESSION_TTL_SECONDS",
+      900,
+    );
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+    await this.prisma.fileAccessSession.create({
+      data: {
+        accessTokenHash: this.sha256(accessToken),
+        userId: user?.userId ? String(user.userId) : null,
+        deviceId: deviceId?.trim() || null,
+        fileId: file.id,
+        expiresAt,
+      },
+    });
+
+    return {
+      fileId: file.id,
+      url: `${gatewayBase}/files/${file.id}`,
+      accessToken,
+      accessHeader: FILE_ACCESS_HEADER,
+      expiresAt: expiresAt.toISOString(),
+      protected: true,
+    };
+  }
+
+  /**
+   * Called by the edge gateway (X-Edge-Auth) for every file request: whether
+   * the session token may read [fileId], and where the edge reads it. Files in
+   * our storage zone are read through the Storage API (`sourceAuth: "storage"`:
+   * the edge adds the key it holds); any other stored URL as it is.
+   */
+  async authorizeFileEdgeRequest(input: {
+    edgeSecret?: string;
+    sessionToken?: string;
+    method?: string;
+    fileId?: string;
+  }) {
+    const expectedSecret = (process.env.VIDEO_EDGE_SHARED_SECRET ?? "").trim();
+    const given = String(input.edgeSecret ?? "");
+    if (
+      !expectedSecret ||
+      given.length !== expectedSecret.length ||
+      !timingSafeEqual(Buffer.from(given), Buffer.from(expectedSecret))
+    ) {
+      throw new UnauthorizedException("invalid edge secret");
+    }
+    if (!["GET", "HEAD"].includes(String(input.method ?? "GET").toUpperCase())) {
+      throw new ForbiddenException("method denied");
+    }
+    const sessionToken = String(input.sessionToken ?? "").trim();
+    const fileId = String(input.fileId ?? "").trim();
+    if (!sessionToken || !fileId) {
+      throw new ForbiddenException("missing file authorization");
+    }
+
+    const session = await this.prisma.fileAccessSession.findUnique({
+      where: { accessTokenHash: this.sha256(sessionToken) },
+    });
+    if (
+      !session ||
+      session.revokedAt ||
+      session.expiresAt.getTime() <= Date.now() ||
+      session.fileId !== fileId
+    ) {
+      throw new ForbiddenException("file session denied");
+    }
+
+    const file = await this.prisma.lectureFile.findUnique({
+      where: { id: fileId },
+      select: { fileUrl: true },
+    });
+    if (!file?.fileUrl) throw new ForbiddenException("file not found");
+
+    const storageUrl = this.bunny.storageApiUrlForPublicUrl(file.fileUrl);
+    return storageUrl
+      ? { allowed: true, sourceUrl: storageUrl, sourceAuth: "storage" }
+      : { allowed: true, sourceUrl: file.fileUrl, sourceAuth: "none" };
+  }
+
+  private sha256(value: string) {
+    return createHash("sha256").update(value).digest("hex");
+  }
+
+  private readPositiveIntEnv(name: string, fallback: number) {
+    const value = Number.parseInt(String(process.env[name] ?? ""), 10);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
   }
 
   private async mapVideosForPlayback(

@@ -2507,7 +2507,7 @@ export class AdminsService {
   }
 
   /**
-   * Frees a student account from its bound login device. Every session issued
+   * Frees a student account from its bound login devices (phone and PC). Every session issued
    * before the reset stops being accepted (so the old phone cannot claim the
    * account again) and the next device that signs in is bound.
    */
@@ -2550,10 +2550,17 @@ export class AdminsService {
           loginDeviceId: null,
           loginDeviceAltId: null,
           loginDeviceBoundAt: null,
+          // Both the phone and the Windows PC are freed.
+          loginDesktopDeviceId: null,
+          loginDesktopDeviceBoundAt: null,
           loginDeviceResetAt: now,
         },
       }),
       this.prisma.videoPlaybackSession.updateMany({
+        where: { userId: { in: userIds }, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+      this.prisma.fileAccessSession.updateMany({
         where: { userId: { in: userIds }, revokedAt: null },
         data: { revokedAt: now },
       }),
