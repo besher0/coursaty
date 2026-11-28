@@ -110,14 +110,44 @@ describe('lecture file access', () => {
   });
 
   describe('lesson details', () => {
-    it('sends no file link once the gateway is on', () => {
+    it('never sends the file link once the gateway is on: old versions get the update page', () => {
       gatewayOn();
       const { service } = serviceWith(paidFile());
 
       const mapped = (service as any).mapFileForClient(paidFile(), { locked: false });
 
-      expect(mapped.fileUrl).toBeNull();
+      expect(mapped.fileUrl).not.toBe(storedUrl);
+      expect(mapped.fileUrl).toBe('https://coursay.duckdns.org/v2/files/update-required.pdf');
       expect(mapped.accessMode).toBe('session');
+    });
+
+    it('a locked file still has no link (old versions ask to subscribe)', () => {
+      gatewayOn();
+      const { service } = serviceWith(paidFile());
+
+      const mapped = (service as any).mapFileForClient(paidFile(), { locked: true });
+
+      expect(mapped.fileUrl).toBeNull();
+    });
+
+    it('the update page address can be configured', () => {
+      gatewayOn();
+      process.env.LEGACY_FILE_NOTICE_URL = 'https://api.example.com/v2/files/update-required.pdf';
+      const { service } = serviceWith(paidFile());
+
+      const mapped = (service as any).mapFileForClient(paidFile(), { locked: false });
+
+      expect(mapped.fileUrl).toBe('https://api.example.com/v2/files/update-required.pdf');
+    });
+
+    it('serves the update page as a one-page PDF', async () => {
+      const { LegacyFileNoticeController } = await import('../controllers/lectures.controller');
+      const file = new LegacyFileNoticeController().updateRequired();
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.getStream()) chunks.push(chunk as Buffer);
+      const pdf = Buffer.concat(chunks);
+      expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+      expect(pdf.toString('latin1')).toContain('/Count 1');
     });
 
     it('keeps the link of an unlocked file while the gateway is off', () => {

@@ -442,6 +442,7 @@ export class TeachersService {
           duration: true,
           isCompleted: true,
           isPriceVisible: true,
+          isFree: true,
           season: {
             select: { id: true, seasonName: true, seasonNumber: true },
           },
@@ -511,6 +512,8 @@ export class TeachersService {
         duration: durationMap.get(course.id) ?? 0,
         isCompleted: course.isCompleted ?? false,
         isPriceVisible: course.isPriceVisible ?? true,
+        // The apps hide the student count and show «مجاني» for free courses.
+        isFree: course.isFree ?? false,
         teacher: {
           id: teacher.id,
           name: teacher.name,

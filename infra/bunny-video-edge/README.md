@@ -72,7 +72,10 @@ offline in both cases.
    `FILE_EDGE_GATEWAY_ENABLED` stays off: the access-session endpoint returns the
    stored link, so every app version keeps working.
 3. Release the app versions that read files through access sessions, and require
-   them (minimum app version).
+   them (minimum app version). The admin app reads files through sessions too
+   (`coursaty_a`, `FileAccessService`) and needs its new build as well. A file
+   edit without a new upload no longer sends `fileUrl` (and the backend keeps
+   the stored link when it is null), so teachers can edit files after step 4.
 4. Turn `FILE_EDGE_GATEWAY_ENABLED=true` on the backend: lesson details stop
    sending file links and sessions return the gateway.
 5. Close the public door: on the public storage pull zone, add an Edge Rule

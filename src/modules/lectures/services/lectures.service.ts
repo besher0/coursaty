@@ -1,3 +1,4 @@
+import { legacyFileNoticeUrl } from '../legacy-file-notice';
 import {
   BadGatewayException,
   BadRequestException,
@@ -315,7 +316,9 @@ export class LecturesService {
 
     const data: any = {};
     if (dto.fileName !== undefined) data.fileName = dto.fileName;
-    if (dto.fileUrl !== undefined) data.fileUrl = dto.fileUrl;
+    // null = unchanged: with the file gateway on the apps never receive the
+    // link, so an edit (name, free) sends none; writing null failed (500).
+    if (dto.fileUrl != null) data.fileUrl = dto.fileUrl;
     if (dto.isFree !== undefined) data.isFree = dto.isFree;
     if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
     if (dto.size !== undefined) data.size = this.resolveMediaSize(dto.size);
@@ -524,17 +527,18 @@ export class LecturesService {
   }
 
   /**
-   * A lesson's files, videos and quizzes. `includeVideos: false` is the
-   * Windows student app (files and quizzes only): videos are not even read,
-   * and `videos` comes back empty.
+   * A lesson's files, videos and quizzes. The Windows student app asks with
+   * `includeVideos: false, includeQuestions: false` (files only): videos and
+   * questions are not even read, and come back as empty lists.
    */
   async getLectureDetails(
     lectureId: string,
     user?: { userId: string | number; type: string },
     deviceId?: string,
-    options: { includeVideos?: boolean } = {},
+    options: { includeVideos?: boolean; includeQuestions?: boolean } = {},
   ) {
     const includeVideos = options.includeVideos ?? true;
+    const includeQuestions = options.includeQuestions ?? true;
     let lecture: any | null;
     try {
       lecture = await this.prisma.lecture.findUnique({
@@ -584,20 +588,24 @@ export class LecturesService {
                 },
               }
             : {}),
-          questions: {
-            orderBy: [
-              { sortOrder: { sort: "asc", nulls: "last" } },
-              { id: "asc" },
-            ],
-            include: {
-              options: {
-                orderBy: [
-                  { sortOrder: { sort: "asc", nulls: "last" } },
-                  { id: "asc" },
-                ],
-              },
-            },
-          },
+          ...(includeQuestions
+            ? {
+                questions: {
+                  orderBy: [
+                    { sortOrder: { sort: "asc", nulls: "last" } },
+                    { id: "asc" },
+                  ],
+                  include: {
+                    options: {
+                      orderBy: [
+                        { sortOrder: { sort: "asc", nulls: "last" } },
+                        { id: "asc" },
+                      ],
+                    },
+                  },
+                },
+              }
+            : {}),
         },
       });
     } catch (error) {
@@ -642,26 +650,31 @@ export class LecturesService {
                 },
               }
             : {}),
-          questions: {
-            orderBy: [
-              { sortOrder: { sort: "asc", nulls: "last" } },
-              { id: "asc" },
-            ],
-            include: {
-              options: {
-                orderBy: [
-                  { sortOrder: { sort: "asc", nulls: "last" } },
-                  { id: "asc" },
-                ],
-              },
-            },
-          },
+          ...(includeQuestions
+            ? {
+                questions: {
+                  orderBy: [
+                    { sortOrder: { sort: "asc", nulls: "last" } },
+                    { id: "asc" },
+                  ],
+                  include: {
+                    options: {
+                      orderBy: [
+                        { sortOrder: { sort: "asc", nulls: "last" } },
+                        { id: "asc" },
+                      ],
+                    },
+                  },
+                },
+              }
+            : {}),
         },
       });
     }
 
     if (!lecture) throw new NotFoundException("الدرس غير موجود");
     if (!includeVideos) lecture.videos = [];
+    if (!includeQuestions) lecture.questions = [];
 
     const teacher = lecture.course.teacher
       ? {
@@ -739,7 +752,17 @@ export class LecturesService {
    */
   private mapFileForClient(file: any, options: { locked: boolean }) {
     if (this.isFileGatewayEnabled()) {
-      return { ...file, fileUrl: null, accessMode: "session", locked: options.locked };
+      // Never the file's own link. A file the viewer may read carries the
+      // "update the app" page instead: versions from before protected files
+      // open and download `fileUrl`, so they show that page (an empty link
+      // would read as "subscribe to the course"). Current versions read
+      // `accessMode: session` and open files by id.
+      return {
+        ...file,
+        fileUrl: options.locked ? null : legacyFileNoticeUrl(),
+        accessMode: "session",
+        locked: options.locked,
+      };
     }
     return {
       ...file,

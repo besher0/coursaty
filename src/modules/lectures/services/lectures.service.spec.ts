@@ -185,6 +185,31 @@ describe('LecturesService media links and question ordering', () => {
     });
   });
 
+  it('keeps the stored file URL when an edit sends none (file gateway on)', async () => {
+    const prisma = {
+      lectureFile: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'file-1',
+          lectureId: 'lecture-1',
+          fileUrl: 'https://old.example/file.pdf',
+        }),
+        update: jest.fn().mockResolvedValue({ id: 'file-1' }),
+      },
+    } as any;
+    const service = new LecturesService(prisma, {} as any);
+
+    await service.updateLectureFile('file-1', {
+      fileName: 'ملف جديد',
+      fileUrl: null as any,
+      isFree: true,
+    });
+
+    expect(prisma.lectureFile.update).toHaveBeenCalledWith({
+      where: { id: 'file-1' },
+      data: { fileName: 'ملف جديد', isFree: true },
+    });
+  });
+
   it('deletes a lecture after verifying ownership and related records', async () => {
     const tx = {
       video: {
@@ -600,28 +625,54 @@ describe('lecture details for the Windows student app', () => {
     questions: [{ id: 'q-1', options: [] }],
   });
 
-  it('never reads the videos and returns files and quizzes', async () => {
+  it('files only: never reads the videos or the quizzes', async () => {
     const { service, prisma } = serviceWith(lecture());
 
     const result: any = await service.getLectureDetails(
       'lecture-1',
       { userId: 'user-1', type: 'STUDENT' },
       undefined,
-      { includeVideos: false },
+      { includeVideos: false, includeQuestions: false },
     );
 
-    expect(prisma.lecture.findUnique.mock.calls[0][0].include).not.toHaveProperty('videos');
+    const include = prisma.lecture.findUnique.mock.calls[0][0].include;
+    expect(include).not.toHaveProperty('videos');
+    expect(include).not.toHaveProperty('questions');
     expect(result.videos).toEqual([]);
+    expect(result.questions).toEqual([]);
     expect(result.files).toHaveLength(1);
-    expect(result.questions).toHaveLength(1);
   });
 
-  it('still reads the videos for the phone app', async () => {
+  it('the desktop route asks for files only', async () => {
+    const { LecturesController } = await import(
+      '../controllers/lectures.controller'
+    );
+    const lectures = { getLectureDetails: jest.fn().mockResolvedValue({}) };
+    const controller = new LecturesController(lectures as any);
+
+    await controller.getDesktopDetails(
+      '11111111-1111-4111-8111-111111111111',
+      undefined,
+      { user: { userId: 'user-1', type: 'STUDENT' } },
+    );
+
+    expect(lectures.getLectureDetails).toHaveBeenCalledWith(
+      '11111111-1111-4111-8111-111111111111',
+      { userId: 'user-1', type: 'STUDENT' },
+      undefined,
+      { includeVideos: false, includeQuestions: false },
+    );
+  });
+
+  it('still reads the videos and quizzes for the phone app', async () => {
     const { service, prisma } = serviceWith({ ...lecture(), videos: [] });
 
-    await service.getLectureDetails('lecture-1');
+    const result: any = await service.getLectureDetails('lecture-1');
 
-    expect(prisma.lecture.findUnique.mock.calls[0][0].include).toHaveProperty('videos');
+    const include = prisma.lecture.findUnique.mock.calls[0][0].include;
+    expect(include).toHaveProperty('videos');
+    expect(include).toHaveProperty('questions');
+    expect(result.questions).toHaveLength(1);
   });
 });
 

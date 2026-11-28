@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors, VERSION_NEUTRAL } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors, VERSION_NEUTRAL } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { LecturesService } from '../services/lectures.service';
@@ -22,6 +22,7 @@ import { RefreshTusVideoUploadDto } from '../dtos/refresh-tus-video-upload.dto';
 import { UploadLectureFileDto } from '../dtos/upload-lecture-file.dto';
 import { BUNNY_STREAM_RESOLUTIONS } from '@/shared/bunny/bunny-resolution.constants';
 import { OptionalJwtAuthGuard } from '@/modules/auth/guards/optional-jwt-auth.guard';
+import { LEGACY_FILE_NOTICE_PDF } from '../legacy-file-notice';
 
 @ApiTags('lectures')
 @ApiBearerAuth()
@@ -61,7 +62,7 @@ export class LecturesController {
   @Get(':lectureId/desktop-details')
   @ApiOperation({
     summary:
-      'Lecture details for the Windows student app: files and automated questions only (no videos)',
+      'Lecture details for the Windows student app: files only (no videos, no automated questions)',
   })
   @ApiQuery({ name: 'deviceId', required: false, description: 'Optional guest device id' })
   @UseGuards(OptionalJwtAuthGuard)
@@ -72,6 +73,7 @@ export class LecturesController {
   ) {
     return this.lectures.getLectureDetails(lectureId, req?.user, deviceId, {
       includeVideos: false,
+      includeQuestions: false,
     });
   }
 
@@ -343,5 +345,26 @@ export class InternalFileEdgeController {
       method: body?.method,
       fileId: body?.fileId,
     });
+  }
+}
+
+/**
+ * The "update the app" page that app versions from before protected files
+ * open instead of a lecture file (see legacy-file-notice.ts). Public: those
+ * versions read it like any file link, with no session.
+ */
+@ApiTags('Lectures')
+@Controller('files')
+export class LegacyFileNoticeController {
+  @Get('update-required.pdf')
+  @ApiOperation({
+    summary:
+      'One-page PDF asking users of old app versions to update (served as their file link once files are protected)',
+  })
+  @Header('Content-Type', 'application/pdf')
+  @Header('Content-Disposition', 'inline; filename="update-required.pdf"')
+  @Header('Cache-Control', 'public, max-age=86400')
+  updateRequired() {
+    return new StreamableFile(LEGACY_FILE_NOTICE_PDF);
   }
 }
