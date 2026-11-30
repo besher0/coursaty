@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsEnum, IsOptional, IsString, Matches } from "class-validator";
+import { IsEnum, IsOptional, IsString, Matches, MaxLength } from "class-validator";
 
 export enum UserGender {
   MALE = "MALE",
@@ -29,6 +29,15 @@ export class UpdateProfileDto {
   @IsString()
   @IsOptional()
   name?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Student university number (or first-year subscription number). Unique among active enrollments of the same university and college.",
+  })
+  @IsString()
+  @IsOptional()
+  @MaxLength(30)
+  universityNumber?: string;
 
   // Teacher fields (optional, only for teachers)
   @ApiPropertyOptional({ description: "Teacher description" })

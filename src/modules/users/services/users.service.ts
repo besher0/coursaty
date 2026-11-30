@@ -210,6 +210,12 @@ export class UsersService {
     });
     if (!user) throw new NotFoundException("المستخدم غير موجود");
 
+    // The university number first: a number another student already uses
+    // must refuse the whole edit, not leave the other fields half saved.
+    if (dto.universityNumber !== undefined && user.userableType === "STUDENT") {
+      await this.changeUniversityNumber(user.userableId, dto.universityNumber);
+    }
+
     // Update User fields
     const userUpdateData: any = {};
     if (dto.gender !== undefined) userUpdateData.gender = dto.gender;
@@ -253,6 +259,66 @@ export class UsersService {
 
     // Return updated profile
     return this.getProfile(userId);
+  }
+
+  /**
+   * The student corrects their university number (or, in first year, the
+   * subscription number) from the profile. Same path as an academic change:
+   * the active enrollment is closed and a new one opened with the number, so
+   * history keeps the old one; the partial unique index (active enrollments,
+   * same university and college) refuses a number in use, as a 409.
+   * Sending the current number again changes nothing.
+   */
+  private async changeUniversityNumber(studentId: string, raw: string) {
+    const universityNumber = raw.trim();
+    if (!universityNumber) {
+      throw new BadRequestException("الرقم الجامعي مطلوب");
+    }
+    const current = await this.enrollments.getActiveEnrollment(studentId);
+    if (!current) {
+      throw new NotFoundException("لا يوجد تسجيل أكاديمي فعال لهذا الطالب");
+    }
+    if ((current.universityNumber ?? "") === universityNumber) return;
+    await this.assertNumberNotBoundToCode(studentId);
+
+    await this.enrollments.changeAcademicProfile(studentId, {
+      universityId: current.universityId,
+      collegeId: current.collegeId,
+      departmentId: current.departmentId,
+      collegeYearId: current.collegeYearId,
+      universityNumber,
+    });
+  }
+
+  /**
+   * A student who redeemed a code reserved for their university number
+   * (`Code.allowedUniversityNumber`) keeps that number: otherwise they could
+   * move to a free number another student's code is reserved for, and
+   * redeem it too. Support (an admin) can still change it. Codes redeemed
+   * before `CodeRedemption` existed are found through `usedByStudentId`.
+   */
+  private async assertNumberNotBoundToCode(studentId: string) {
+    const redemptions = await this.prisma.codeRedemption.findMany({
+      where: { studentId },
+      select: { codeId: true },
+    });
+    const bound = await this.prisma.code.count({
+      where: {
+        AND: [
+          { allowedUniversityNumber: { not: null } },
+          { NOT: { allowedUniversityNumber: "" } },
+        ],
+        OR: [
+          { usedByStudentId: studentId },
+          { id: { in: redemptions.map((r) => r.codeId) } },
+        ],
+      },
+    });
+    if (bound > 0) {
+      throw new ForbiddenException(
+        "لا يمكن تغيير الرقم الجامعي بعد تفعيل كود مخصص له، تواصل مع الدعم الفني لتغييره",
+      );
+    }
   }
 
   async updateUserProfile(userId: string | number, dto: UpdateUserProfileDto) {
@@ -310,6 +376,12 @@ export class UsersService {
       );
       if (!current) {
         throw new NotFoundException("لا يوجد تسجيل أكاديمي فعال لهذا الطالب");
+      }
+      if (
+        dto.universityNumber !== undefined &&
+        dto.universityNumber !== (current.universityNumber ?? null)
+      ) {
+        await this.assertNumberNotBoundToCode(user.userableId);
       }
 
       // Unprovided fields keep their current active-enrollment values.
