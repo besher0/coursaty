@@ -21,6 +21,25 @@ export function legacyFileNoticeUrl(): string {
   return `https://coursay.duckdns.org/v2/${LEGACY_FILE_NOTICE_PATH}`;
 }
 
+/**
+ * Whether [url] is that page (the configured address, or this API's own on
+ * any host). ⚠️ With the gateway on, the teacher app receives this address as
+ * every file's link and sent it back when a file was edited without a new
+ * upload: saved as the file's link, students then got "update the app" for
+ * that file whatever their version. Never store it as a file's link.
+ */
+export function isLegacyFileNoticeUrl(url: string | null | undefined): boolean {
+  const value = url?.trim();
+  if (!value) return false;
+  if (value === legacyFileNoticeUrl()) return true;
+  try {
+    const path = new URL(value).pathname.replace(/\/+$/, '');
+    return path.endsWith(`/${LEGACY_FILE_NOTICE_PATH}`);
+  } catch {
+    return false;
+  }
+}
+
 export const LEGACY_FILE_NOTICE_PDF = Buffer.from(
   'JVBERi0xLjQKJdPr6eEKMSAwIG9iago8PC9UaXRsZSAobm90aWNlLmh0bWwpCi9DcmVhdG9yIChNb3ppbGxhLzUuMCBcKFdpbmRv' +
   'd3MgTlQgMTAuMDsgV2luNjQ7IHg2NFwpIEFwcGxlV2ViS2l0LzUzNy4zNiBcKEtIVE1MLCBsaWtlIEdlY2tvXCkgSGVhZGxlc3ND' +

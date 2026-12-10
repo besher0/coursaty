@@ -1,4 +1,4 @@
-import { legacyFileNoticeUrl } from '../legacy-file-notice';
+import { isLegacyFileNoticeUrl, legacyFileNoticeUrl } from '../legacy-file-notice';
 import {
   BadGatewayException,
   BadRequestException,
@@ -272,6 +272,9 @@ export class LecturesService {
     user?: { userId: string | number; type: string },
   ) {
     await this.assertLectureOwnership(user, dto.lectureId);
+    if (isLegacyFileNoticeUrl(dto.fileUrl)) {
+      throw new BadRequestException("ارفع ملف PDF لهذا الدرس");
+    }
     const sortOrder =
       dto.sortOrder ?? (await this.getNextLectureFileSortOrder(dto.lectureId));
 
@@ -318,7 +321,12 @@ export class LecturesService {
     if (dto.fileName !== undefined) data.fileName = dto.fileName;
     // null = unchanged: with the file gateway on the apps never receive the
     // link, so an edit (name, free) sends none; writing null failed (500).
-    if (dto.fileUrl != null) data.fileUrl = dto.fileUrl;
+    // The "update the app" page is unchanged too: the gateway gives it as
+    // every file's link and teacher apps sent it back with an edit, which
+    // replaced the file with that page for every student.
+    if (dto.fileUrl != null && !isLegacyFileNoticeUrl(dto.fileUrl)) {
+      data.fileUrl = dto.fileUrl;
+    }
     if (dto.isFree !== undefined) data.isFree = dto.isFree;
     if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
     if (dto.size !== undefined) data.size = this.resolveMediaSize(dto.size);
