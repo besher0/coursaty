@@ -46,16 +46,46 @@ interface MutableLineItem {
 
 interface MutableCodeGroupBreakdown {
   codeGroupId: string | null;
+  bundleId: string | null;
+  bundleName: string | null;
   discountPercentage: number;
   subscriptionsCount: number;
   discountAmount: number;
   revenue: number;
 }
 
+interface MutableChannel {
+  subscriptionsCount: number;
+  uniqueStudentIds: Set<string>;
+  discountAmount: number;
+  revenue: number;
+  teacherRevenue: number;
+  platformRevenue: number;
+}
+
+interface MutableBundleChannel extends MutableChannel {
+  bundleId: string;
+  bundleName: string | null;
+  receiptCount: number;
+  codeCount: number;
+}
+
+interface MutableChannels {
+  receiptWithoutDiscount: MutableChannel;
+  receiptWithDiscount: MutableChannel;
+  codeWithoutDiscount: MutableChannel;
+  codeWithDiscount: MutableChannel;
+  bundleTotal: MutableChannel;
+  bundleViaReceipt: MutableChannel;
+  bundleViaCode: MutableChannel;
+  bundles: Map<string, MutableBundleChannel>;
+}
+
 interface MutableCourseInvoice {
   course: RevenueCourseSeed;
   lineItems: Map<string, MutableLineItem>;
   codeGroups: Map<string, MutableCodeGroupBreakdown>;
+  channels: MutableChannels;
   summary: MutableSummary;
 }
 
@@ -227,11 +257,14 @@ export class RevenueService {
       line.teacherRevenue += teacherRevenue;
       line.platformRevenue += platformRevenue;
 
-      const groupKey = `${transaction.codeGroupId ?? 'none'}|${codeDiscountPercentage}`;
+      const bundleId = transaction.bundleId ?? null;
+      const groupKey = `${transaction.codeGroupId ?? 'none'}|${bundleId ?? ''}|${codeDiscountPercentage}`;
       let group = course.codeGroups.get(groupKey);
       if (!group) {
         group = {
           codeGroupId: transaction.codeGroupId ?? null,
+          bundleId,
+          bundleName: transaction.bundleName ?? null,
           discountPercentage: codeDiscountPercentage,
           subscriptionsCount: 0,
           discountAmount: 0,
@@ -242,6 +275,13 @@ export class RevenueService {
       group.subscriptionsCount += 1;
       group.discountAmount += codeDiscountAmount;
       group.revenue += finalPrice;
+
+      this.addToChannels(course.channels, transaction, {
+        discount,
+        finalPrice,
+        teacherRevenue,
+        platformRevenue,
+      });
 
       const amounts: TransactionAmounts = {
         studentId: transaction.studentId,
@@ -316,8 +356,11 @@ export class RevenueService {
             subscriptionsCount: group.subscriptionsCount,
             discountAmount: this.roundCurrency(group.discountAmount),
             revenue: this.roundCurrency(group.revenue),
+            bundleId: group.bundleId,
+            bundleName: group.bundleName,
           }))
           .sort((a, b) => b.revenue - a.revenue),
+        channels: this.serializeChannels(course.channels),
         summary: this.serializeSummary(course.summary),
       }))
       .sort((a, b) =>
@@ -398,7 +441,116 @@ export class RevenueService {
       course,
       lineItems: new Map(),
       codeGroups: new Map(),
+      channels: {
+        receiptWithoutDiscount: this.createChannel(),
+        receiptWithDiscount: this.createChannel(),
+        codeWithoutDiscount: this.createChannel(),
+        codeWithDiscount: this.createChannel(),
+        bundleTotal: this.createChannel(),
+        bundleViaReceipt: this.createChannel(),
+        bundleViaCode: this.createChannel(),
+        bundles: new Map(),
+      },
       summary: this.createMutableSummary(),
+    };
+  }
+
+  private createChannel(): MutableChannel {
+    return {
+      subscriptionsCount: 0,
+      uniqueStudentIds: new Set<string>(),
+      discountAmount: 0,
+      revenue: 0,
+      teacherRevenue: 0,
+      platformRevenue: 0,
+    };
+  }
+
+  private addToChannel(
+    channel: MutableChannel,
+    studentId: string,
+    amounts: { discount: number; finalPrice: number; teacherRevenue: number; platformRevenue: number },
+  ) {
+    channel.subscriptionsCount += 1;
+    channel.uniqueStudentIds.add(studentId);
+    channel.discountAmount += amounts.discount;
+    channel.revenue += amounts.finalPrice;
+    channel.teacherRevenue += amounts.teacherRevenue;
+    channel.platformRevenue += amounts.platformRevenue;
+  }
+
+  /**
+   * How the course was sold: alone with a receipt or a code (each with or
+   * without a discount), or inside a bundle (by receipt or bundle code).
+   */
+  private addToChannels(
+    channels: MutableChannels,
+    transaction: RevenueTransaction,
+    amounts: { discount: number; finalPrice: number; teacherRevenue: number; platformRevenue: number },
+  ) {
+    const viaCode = !!transaction.codeId || !!transaction.codeGroupId;
+    const studentId = transaction.studentId;
+    if (transaction.bundleId) {
+      this.addToChannel(channels.bundleTotal, studentId, amounts);
+      this.addToChannel(viaCode ? channels.bundleViaCode : channels.bundleViaReceipt, studentId, amounts);
+      let bundle = channels.bundles.get(transaction.bundleId);
+      if (!bundle) {
+        bundle = {
+          ...this.createChannel(),
+          bundleId: transaction.bundleId,
+          bundleName: transaction.bundleName ?? null,
+          receiptCount: 0,
+          codeCount: 0,
+        };
+        channels.bundles.set(transaction.bundleId, bundle);
+      }
+      this.addToChannel(bundle, studentId, amounts);
+      if (viaCode) bundle.codeCount += 1;
+      else bundle.receiptCount += 1;
+      return;
+    }
+    const discounted = amounts.discount > 0.0001;
+    const channel = viaCode
+      ? discounted ? channels.codeWithDiscount : channels.codeWithoutDiscount
+      : discounted ? channels.receiptWithDiscount : channels.receiptWithoutDiscount;
+    this.addToChannel(channel, studentId, amounts);
+  }
+
+  private serializeChannel(channel: MutableChannel) {
+    return {
+      subscriptionsCount: channel.subscriptionsCount,
+      uniqueStudentsCount: channel.uniqueStudentIds.size,
+      discountAmount: this.roundCurrency(channel.discountAmount),
+      revenue: this.roundCurrency(channel.revenue),
+      teacherRevenue: this.roundCurrency(channel.teacherRevenue),
+      platformRevenue: this.roundCurrency(channel.platformRevenue),
+    };
+  }
+
+  private serializeChannels(channels: MutableChannels) {
+    return {
+      receipt: {
+        withoutDiscount: this.serializeChannel(channels.receiptWithoutDiscount),
+        withDiscount: this.serializeChannel(channels.receiptWithDiscount),
+      },
+      code: {
+        withoutDiscount: this.serializeChannel(channels.codeWithoutDiscount),
+        withDiscount: this.serializeChannel(channels.codeWithDiscount),
+      },
+      bundle: {
+        total: this.serializeChannel(channels.bundleTotal),
+        viaReceipt: this.serializeChannel(channels.bundleViaReceipt),
+        viaCode: this.serializeChannel(channels.bundleViaCode),
+        bundles: Array.from(channels.bundles.values())
+          .map((bundle) => ({
+            ...this.serializeChannel(bundle),
+            bundleId: bundle.bundleId,
+            bundleName: bundle.bundleName,
+            receiptCount: bundle.receiptCount,
+            codeCount: bundle.codeCount,
+          }))
+          .sort((a, b) => b.revenue - a.revenue),
+      },
     };
   }
 

@@ -10,6 +10,7 @@ import { UsersModule } from './modules/users/users.module';
 import { AcademicsModule } from './modules/academics/academics.module';
 import { InteractionsModule } from './modules/interactions/interactions.module';
 import { FinancialsModule } from './modules/financials/financials.module';
+import { BundlesModule } from './modules/bundles/bundles.module';
 import { LecturesModule } from './modules/lectures/lectures.module';
 import { BunnyModule } from './shared/bunny/bunny.module';
 import { FirebaseModule } from './shared/firebase/firebase.module';
@@ -50,6 +51,7 @@ import { VideosModule } from './modules/videos/videos.module';
     AcademicsModule,
     InteractionsModule,
     FinancialsModule,
+    BundlesModule,
     LecturesModule,
     TeachersModule,
     AdminsModule,

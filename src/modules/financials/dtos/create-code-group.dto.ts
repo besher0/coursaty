@@ -13,9 +13,15 @@ import {
 } from 'class-validator';
 
 export class CreateCodeGroupDto {
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'The course of the batch (or bundleId)' })
+  @IsOptional()
   @IsUUID('4')
-  courseId: string;
+  courseId?: string;
+
+  @ApiPropertyOptional({ description: 'The bundle of the batch (or courseId)' })
+  @IsOptional()
+  @IsUUID('4')
+  bundleId?: string;
 
   @ApiProperty()
   @IsString()

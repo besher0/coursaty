@@ -22,16 +22,41 @@ export class SystemSettingsService {
   /** Public settings the apps read before anyone signs in. */
   async getAppConfig() {
     const settings = await this.getSettings();
-    return { iosPaidContentVisible: settings.iosPaidContentVisible };
+    return this.mapAppConfig(settings);
   }
 
-  async updateAppConfig(dto: { iosPaidContentVisible: boolean }) {
+  /** Changes only the fields sent. */
+  async updateAppConfig(dto: {
+    iosPaidContentVisible?: boolean;
+    bundleOwnedCoursesDeduction?: boolean;
+  }) {
     await this.getSettings();
+    const data: {
+      iosPaidContentVisible?: boolean;
+      bundleOwnedCoursesDeduction?: boolean;
+    } = {};
+    if (typeof dto.iosPaidContentVisible === 'boolean') {
+      data.iosPaidContentVisible = dto.iosPaidContentVisible;
+    }
+    if (typeof dto.bundleOwnedCoursesDeduction === 'boolean') {
+      data.bundleOwnedCoursesDeduction = dto.bundleOwnedCoursesDeduction;
+    }
     const settings = await this.prisma.systemSettings.update({
       where: { id: SystemSettingsService.SETTINGS_ID },
-      data: { iosPaidContentVisible: dto.iosPaidContentVisible },
+      data,
     });
-    return { iosPaidContentVisible: settings.iosPaidContentVisible };
+    return this.mapAppConfig(settings);
+  }
+
+  private mapAppConfig(settings: {
+    iosPaidContentVisible: boolean;
+    bundleOwnedCoursesDeduction: boolean;
+  }) {
+    return {
+      iosPaidContentVisible: settings.iosPaidContentVisible,
+      // Bundles: courses a student already has are taken off the price.
+      bundleOwnedCoursesDeduction: settings.bundleOwnedCoursesDeduction,
+    };
   }
 
   /** What the app's payment page shows: the QR image and the help video. */

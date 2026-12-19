@@ -9,10 +9,19 @@ describe('iPhone paid-content setting', () => {
   function service(visible = false) {
     const prisma = {
       systemSettings: {
-        upsert: jest.fn().mockResolvedValue({ id: 1, iosPaidContentVisible: visible }),
-        update: jest
-          .fn()
-          .mockImplementation(({ data }) => Promise.resolve({ id: 1, ...data })),
+        upsert: jest.fn().mockResolvedValue({
+          id: 1,
+          iosPaidContentVisible: visible,
+          bundleOwnedCoursesDeduction: false,
+        }),
+        update: jest.fn().mockImplementation(({ data }) =>
+          Promise.resolve({
+            id: 1,
+            iosPaidContentVisible: visible,
+            bundleOwnedCoursesDeduction: false,
+            ...data,
+          }),
+        ),
       },
     } as any;
     return { prisma, service: new SystemSettingsService(prisma, {} as any) };
@@ -21,6 +30,7 @@ describe('iPhone paid-content setting', () => {
   it('is hidden until an admin shows it', async () => {
     await expect(service().service.getAppConfig()).resolves.toEqual({
       iosPaidContentVisible: false,
+      bundleOwnedCoursesDeduction: false,
     });
   });
 
@@ -28,10 +38,25 @@ describe('iPhone paid-content setting', () => {
     const { service: s, prisma } = service();
     await expect(s.updateAppConfig({ iosPaidContentVisible: true })).resolves.toEqual({
       iosPaidContentVisible: true,
+      bundleOwnedCoursesDeduction: false,
     });
     expect(prisma.systemSettings.update).toHaveBeenCalledWith({
       where: { id: 1 },
       data: { iosPaidContentVisible: true },
+    });
+  });
+
+  it('changes only the bundle deduction switch when only it is sent', async () => {
+    const { service: s, prisma } = service(true);
+    await expect(
+      s.updateAppConfig({ bundleOwnedCoursesDeduction: true }),
+    ).resolves.toEqual({
+      iosPaidContentVisible: true,
+      bundleOwnedCoursesDeduction: true,
+    });
+    expect(prisma.systemSettings.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { bundleOwnedCoursesDeduction: true },
     });
   });
 

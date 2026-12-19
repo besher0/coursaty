@@ -120,6 +120,26 @@ export class VideosService {
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
+  /**
+   * The content version of each video. Replacing a video's file (a new URL,
+   * same id) raises it, so the app knows a download is out of date. Videos
+   * that no longer exist are returned in [deleted].
+   */
+  async getContentVersions(videoIds: string[]) {
+    const ids = [...new Set(videoIds ?? [])];
+    if (!ids.length) return { versions: {}, deleted: [] };
+    const videos = await this.prisma.video.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, contentVersion: true },
+    });
+    const versions: Record<string, number> = {};
+    for (const video of videos) versions[video.id] = video.contentVersion ?? 1;
+    return {
+      versions,
+      deleted: ids.filter((id) => versions[id] === undefined),
+    };
+  }
+
   async createPlaybackChallenge(
     videoId: string,
     dto: PlaybackChallengeDto,

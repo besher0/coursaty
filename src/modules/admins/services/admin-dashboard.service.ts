@@ -195,6 +195,7 @@ export class AdminDashboardService {
         batchName: true,
         discountPercentage: true,
         course: { select: { id: true, name: true } },
+        bundle: { select: { id: true, name: true } },
         codes: {
           select: {
             id: true,
@@ -234,8 +235,10 @@ export class AdminDashboardService {
       const totalUsage = group.codes.reduce((sum, c) => sum + c.usageCount, 0);
 
       return {
-        courseId: group.course.id,
-        courseName: group.course.name,
+        // Bundle batches have no course: their bundle stands in for it.
+        courseId: group.course?.id ?? null,
+        courseName: group.course?.name ?? group.bundle?.name ?? null,
+        bundleId: group.bundle?.id ?? null,
         batchName: group.batchName,
         discountPercentage: Number(group.discountPercentage),
         statistics: {
@@ -293,6 +296,7 @@ export class AdminDashboardService {
               course: {
                 select: { id: true, name: true },
               },
+              bundle: { select: { id: true, name: true } },
             },
           },
         },
@@ -301,7 +305,10 @@ export class AdminDashboardService {
     ]);
 
     const codesDisplay: CodeDisplayDto[] = codes.map((code) => {
-      const courseData = code.codeGroup?.course || { id: 0, name: 'N/A' };
+      // A bundle batch has no course: show the bundle instead.
+      const bundle = code.codeGroup?.bundle;
+      const courseData = code.codeGroup?.course ||
+        (bundle ? { id: bundle.id, name: `باقة: ${bundle.name}` } : { id: 0, name: 'N/A' });
       const codeGroupData = {
         id: code.codeGroup?.id || 0,
         batchName: code.codeGroup?.batchName || 'N/A',
@@ -358,6 +365,7 @@ export class AdminDashboardService {
               course: {
                 select: { id: true, name: true },
               },
+              bundle: { select: { id: true, name: true } },
             },
           },
         },
@@ -366,7 +374,10 @@ export class AdminDashboardService {
     ]);
 
     const codesDisplay: CodeDisplayDto[] = codes.map((code) => {
-      const courseData = code.codeGroup?.course || { id: 0, name: 'N/A' };
+      // A bundle batch has no course: show the bundle instead.
+      const bundle = code.codeGroup?.bundle;
+      const courseData = code.codeGroup?.course ||
+        (bundle ? { id: bundle.id, name: `باقة: ${bundle.name}` } : { id: 0, name: 'N/A' });
       const codeGroupData = {
         id: code.codeGroup?.id || 0,
         batchName: code.codeGroup?.batchName || 'N/A',

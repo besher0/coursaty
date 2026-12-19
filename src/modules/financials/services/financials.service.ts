@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { COURSE_PRINT_HEADER_SELECT, toCoursePrintHeader } from "../course-print-header";
 import { $Enums, Prisma } from "@prisma/client";
@@ -19,6 +20,12 @@ import { ReviewSubscriptionRequestDto } from "../dtos/review-subscription-reques
 import { RejectSubscriptionRequestDto } from "../dtos/reject-subscription-request.dto";
 import { randomInt } from "crypto";
 import { SystemSettingsService } from "@/modules/system-settings/services/system-settings.service";
+import { BundlePurchaseService } from "./bundle-purchase.service";
+import { claimCodeUse } from "../code-claim";
+import {
+  renewedSubscriptionExpiry,
+  subscriptionExpiryFromCode,
+} from "../subscription-expiry";
 
 @Injectable()
 export class FinancialsService {
@@ -30,6 +37,7 @@ export class FinancialsService {
     private readonly prisma: PrismaService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly firebase?: FirebaseService,
+    @Optional() private readonly bundlePurchases?: BundlePurchaseService,
   ) {}
 
   private readonly subscriptionCourseInclude = {
@@ -433,8 +441,8 @@ export class FinancialsService {
   }
 
   // CodeGroups
-  createCodeGroup(
-    courseId: string,
+  async createCodeGroup(
+    courseId: string | undefined,
     batchName: string,
     discountPercentage: number,
     isForPrinting: boolean,
@@ -442,14 +450,27 @@ export class FinancialsService {
     validForDays?: number,
     validUntil?: string,
     usageLimit?: number,
+    bundleId?: string,
   ) {
+    // A batch is for one course or for one bundle, never both.
+    if (!courseId === !bundleId) {
+      throw new BadRequestException("حدد الكورس أو الباقة لمجموعة الأكواد");
+    }
+    if (bundleId) {
+      const bundle = await this.prisma.bundle.findUnique({
+        where: { id: bundleId },
+        select: { id: true },
+      });
+      if (!bundle) throw new NotFoundException("الباقة غير موجودة");
+    }
     this.ensureValidCodeExpiry(validForDays, validUntil);
     const normalizedPrefix = this.normalizePrefix(prefix);
     const validUntilDate = this.parseValidUntil(validUntil);
 
     return this.prisma.codeGroup.create({
       data: {
-        courseId,
+        courseId: courseId ?? null,
+        bundleId: bundleId ?? null,
         batchName,
         discountPercentage: discountPercentage as any,
         isForPrinting,
@@ -460,12 +481,22 @@ export class FinancialsService {
       },
     });
   }
-  async listCodeGroups(courseId?: string) {
+  async listCodeGroups(courseId?: string, bundleId?: string) {
+    const where: Prisma.CodeGroupWhereInput = {};
+    if (courseId) where.courseId = courseId;
+    if (bundleId) where.bundleId = bundleId;
     const groups = await this.prisma.codeGroup.findMany({
-      where: courseId ? { courseId } : undefined,
+      where: courseId || bundleId ? where : undefined,
       include: {
         course: {
           select: { name: true, ...COURSE_PRINT_HEADER_SELECT },
+        },
+        bundle: {
+          select: {
+            name: true,
+            university: { select: { name: true } },
+            college: { select: { name: true } },
+          },
         },
         codes: {
           orderBy: {
@@ -606,6 +637,7 @@ export class FinancialsService {
           select: {
             isForPrinting: true,
             course: { select: { id: true, name: true } },
+            bundle: { select: { id: true, name: true } },
           },
         },
       },
@@ -716,6 +748,7 @@ export class FinancialsService {
       codeGroup?: {
         isForPrinting?: boolean | null;
         course?: { id: string; name: string } | null;
+        bundle?: { id: string; name: string } | null;
       } | null;
     },
   >(code: T) {
@@ -723,13 +756,16 @@ export class FinancialsService {
       codeGroup?: {
         isForPrinting?: boolean | null;
         course?: { id: string; name: string } | null;
+        bundle?: { id: string; name: string } | null;
       } | null;
     };
     return {
       ...rest,
       isForPrinting: Boolean(codeGroup?.isForPrinting),
       courseId: codeGroup?.course?.id ?? null,
-      courseName: codeGroup?.course?.name ?? null,
+      courseName: codeGroup?.course?.name ?? codeGroup?.bundle?.name ?? null,
+      bundleId: codeGroup?.bundle?.id ?? null,
+      bundleName: codeGroup?.bundle?.name ?? null,
     };
   }
 
@@ -737,20 +773,41 @@ export class FinancialsService {
     group: Prisma.CodeGroupGetPayload<{
       include: {
         course: { select: { name: true } & typeof COURSE_PRINT_HEADER_SELECT };
+        bundle: {
+          select: {
+            name: true;
+            university: { select: { name: true } };
+            college: { select: { name: true } };
+          };
+        };
         codes: true;
       };
     }>,
   ) {
+    const bundle = group.bundle;
+    // A bundle batch is headed by its bundle's name and college.
+    const printHeader = bundle
+      ? {
+          universityName: bundle.university?.name ?? null,
+          collegeName: bundle.college?.name ?? null,
+          departmentName: null,
+          studyYearName: null,
+          subjectName: `باقة: ${bundle.name}`,
+          teacherName: null,
+        }
+      : toCoursePrintHeader(group.course);
     return {
       // Printed at the top of every page of the batch.
-      ...toCoursePrintHeader(group.course),
+      ...printHeader,
       id: group.id,
       courseId: group.courseId,
+      bundleId: group.bundleId ?? null,
+      bundleName: bundle?.name ?? null,
       batchName: group.batchName,
       discountPercentage: Number(group.discountPercentage),
       isForPrinting: group.isForPrinting,
       isPrinted: group.isPrinted,
-      courseName: group.course?.name ?? "",
+      courseName: group.course?.name ?? bundle?.name ?? "",
       teacherName: group.course?.teacher?.name ?? "",
       quantity: group.codes.length,
       validForDays: group.validForDays,
@@ -807,7 +864,22 @@ export class FinancialsService {
     });
     if (!group) throw new BadRequestException("مجموعة الأكواد غير موجودة");
 
+    // A bundle code subscribes the student to the bundle's courses.
+    if (group.bundleId) {
+      if (!this.bundlePurchases) {
+        throw new BadRequestException("الكود غير صالح");
+      }
+      return this.bundlePurchases.redeemBundleCode({
+        code,
+        group,
+        studentId,
+        studentName: student.name,
+        now,
+      });
+    }
+
     const courseId = group.courseId;
+    if (!courseId) throw new BadRequestException("الكود غير صالح");
     const existing = await this.prisma.studentSubscription.findUnique({
       where: { studentId_courseId: { studentId, courseId } },
     });
@@ -878,34 +950,10 @@ export class FinancialsService {
     let subscription;
     try {
       subscription = await this.prisma.$transaction(async (tx) => {
-        // Insert first: the database unique constraint handles concurrent requests.
-        // A repeated redemption rolls back before usage or revenue is changed.
-        await tx.codeRedemption.create({
-          data: { codeId: code.id, studentId },
-        });
-      // Atomically consume one available use. The conditional UPDATE prevents
-      // concurrent requests from exceeding the limit.
-      const limit = code.usageLimit ?? 1;
-      const claimed = await tx.$executeRaw`
-        UPDATE "Code"
-        SET "usageCount" = "usageCount" + 1,
-            "status" = CASE
-              WHEN "usageCount" + 1 >= ${limit} THEN 'USED'::"CodeStatus"
-              ELSE 'ACTIVE'::"CodeStatus"
-            END,
-            "usedAt" = ${now},
-            "usedByStudentId" = ${studentId}
-        WHERE "id" = ${code.id}
-          AND "status" = 'ACTIVE'::"CodeStatus"
-          AND "usageCount" < ${limit}
-      `;
-      if (claimed !== 1) {
-        throw new ApiCodeException(
-          HttpStatus.CONFLICT,
-          "CODE_ALREADY_REDEEMED",
-          "الكود مفعل مسبقا",
-        );
-      }
+        // Insert first: the database unique constraint handles concurrent
+        // requests. A repeated redemption rolls back before usage or revenue
+        // is changed; the conditional UPDATE keeps usage within the limit.
+        await claimCodeUse(tx, code, studentId, now);
 
       const updatedSubscription = await tx.studentSubscription.upsert({
         where: { studentId_courseId: { studentId, courseId } },
@@ -1624,40 +1672,24 @@ export class FinancialsService {
     validUntil?: Date | null,
     courseExpiresAt?: Date | null,
   ) {
-    const candidates: number[] = [];
-
-    if (validForDays && validForDays > 0) {
-      const relativeExpiry = new Date(activatedAt);
-      relativeExpiry.setDate(relativeExpiry.getDate() + validForDays);
-      candidates.push(relativeExpiry.getTime());
-    }
-    if (validUntil) {
-      candidates.push(new Date(validUntil).getTime());
-    }
-    if (courseExpiresAt) candidates.push(new Date(courseExpiresAt).getTime());
-
-    return candidates.length ? new Date(Math.min(...candidates)) : null;
+    return subscriptionExpiryFromCode(
+      activatedAt,
+      validForDays,
+      validUntil,
+      courseExpiresAt,
+    );
   }
 
-  /**
-   * تجديد الاشتراك لا يقصر مدة الطالب الحالية، مع بقاء تاريخ انتهاء الكورس سقفًا نهائيًا.
-   */
   private getRenewedSubscriptionExpiry(
     existingExpiresAt: Date | null | undefined,
     renewedExpiresAt: Date | null,
     courseExpiresAt: Date | null,
   ) {
-    if (existingExpiresAt === null || renewedExpiresAt === null) {
-      return courseExpiresAt ? new Date(courseExpiresAt) : null;
-    }
-
-    const candidateTimes = [renewedExpiresAt.getTime()];
-    if (existingExpiresAt) candidateTimes.push(existingExpiresAt.getTime());
-
-    const renewedExpiry = Math.max(...candidateTimes);
-    return courseExpiresAt
-      ? new Date(Math.min(renewedExpiry, courseExpiresAt.getTime()))
-      : new Date(renewedExpiry);
+    return renewedSubscriptionExpiry(
+      existingExpiresAt,
+      renewedExpiresAt,
+      courseExpiresAt,
+    );
   }
 
   private async sendSubscriptionRequestReviewedPush(

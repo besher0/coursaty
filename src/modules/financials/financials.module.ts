@@ -8,11 +8,13 @@ import { SubscriptionRequestsController } from './controllers/subscription-reque
 import { UploadsModule } from '../uploads/uploads.module';
 import { FirebaseModule } from '@/shared/firebase/firebase.module';
 import { SystemSettingsModule } from '../system-settings/system-settings.module';
+import { BundlePurchaseService } from './services/bundle-purchase.service';
+import { BundleRequestsController } from './controllers/bundle-requests.controller';
 
 @Module({
   imports: [PrismaModule, UploadsModule, FirebaseModule, SystemSettingsModule],
-  providers: [FinancialsService],
-  controllers: [CodeGroupsController, CodesController, SubscriptionsController, SubscriptionRequestsController],
-  exports: [FinancialsService],
+  providers: [FinancialsService, BundlePurchaseService],
+  controllers: [CodeGroupsController, CodesController, SubscriptionsController, SubscriptionRequestsController, BundleRequestsController],
+  exports: [FinancialsService, BundlePurchaseService],
 })
 export class FinancialsModule {}

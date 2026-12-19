@@ -113,6 +113,8 @@ describe('RevenueService', () => {
         subscriptionsCount: 2,
         discountAmount: 36,
         revenue: 144,
+        bundleId: null,
+        bundleName: null,
       },
       {
         codeGroupId: null,
@@ -121,10 +123,52 @@ describe('RevenueService', () => {
         subscriptionsCount: 1,
         discountAmount: 0,
         revenue: 90,
+        bundleId: null,
+        bundleName: null,
       },
     ]);
     const paid = course.codeGroups.reduce((sum, g) => sum + g.revenue, 0);
     expect(paid).toBe(course.summary.totalRevenues);
+  });
+
+  it('splits a course by how it was sold: receipt, code, bundle', () => {
+    const zero = {
+      courseDiscountPercentage: 0,
+      courseDiscountAmount: 0,
+      codeDiscountPercentage: 0,
+      codeDiscountAmount: 0,
+    };
+    const invoice = service.buildInvoiceFromTransactions([
+      // Receipt, full price.
+      transaction({ id: 't1', codeId: null, codeGroupId: null, ...zero, finalPrice: 100, teacherRevenue: 25, platformRevenue: 75 }),
+      // Receipt, course discount.
+      transaction({ id: 't2', studentId: 's2', codeId: null, codeGroupId: null, codeDiscountPercentage: 0, codeDiscountAmount: 0, finalPrice: 90, teacherRevenue: 22.5, platformRevenue: 67.5 }),
+      // Code, full price.
+      transaction({ id: 't3', studentId: 's3', ...zero, finalPrice: 100, teacherRevenue: 25, platformRevenue: 75 }),
+      // Code with discounts.
+      transaction({ id: 't4', studentId: 's4' }),
+      // Bundle by receipt and by bundle code.
+      transaction({ id: 't5', studentId: 's5', codeId: null, codeGroupId: null, bundleId: 'b1', bundleName: 'Pack', codeDiscountPercentage: 0, codeDiscountAmount: 0, finalPrice: 90, teacherRevenue: 22.5, platformRevenue: 67.5 }),
+      transaction({ id: 't6', studentId: 's6', bundleId: 'b1', bundleName: 'Pack' }),
+    ]);
+    const { channels, summary } = invoice.courses[0];
+    expect(channels.receipt.withoutDiscount).toEqual(expect.objectContaining({ subscriptionsCount: 1, revenue: 100, discountAmount: 0 }));
+    expect(channels.receipt.withDiscount).toEqual(expect.objectContaining({ subscriptionsCount: 1, revenue: 90, discountAmount: 10 }));
+    expect(channels.code.withoutDiscount).toEqual(expect.objectContaining({ subscriptionsCount: 1, revenue: 100 }));
+    expect(channels.code.withDiscount).toEqual(expect.objectContaining({ subscriptionsCount: 1, revenue: 72, discountAmount: 28 }));
+    expect(channels.bundle.total).toEqual(expect.objectContaining({ subscriptionsCount: 2, uniqueStudentsCount: 2, revenue: 162 }));
+    expect(channels.bundle.viaReceipt.revenue).toBe(90);
+    expect(channels.bundle.viaCode.revenue).toBe(72);
+    expect(channels.bundle.bundles).toEqual([
+      expect.objectContaining({ bundleId: 'b1', bundleName: 'Pack', receiptCount: 1, codeCount: 1, revenue: 162 }),
+    ]);
+    const all =
+      channels.receipt.withoutDiscount.revenue +
+      channels.receipt.withDiscount.revenue +
+      channels.code.withoutDiscount.revenue +
+      channels.code.withDiscount.revenue +
+      channels.bundle.total.revenue;
+    expect(all).toBe(summary.totalRevenues);
   });
 
   it('separates changed prices, discounts, and teacher percentages and always emits a discount field', () => {
@@ -203,6 +247,11 @@ describe('RevenueService', () => {
         course: { id: 'course-1', name: 'Course One', teacherName: null },
         lineItems: [],
         codeGroups: [],
+        channels: expect.objectContaining({
+          receipt: expect.any(Object),
+          code: expect.any(Object),
+          bundle: expect.objectContaining({ bundles: [] }),
+        }),
         summary: {
           totalSubscribers: 0,
           uniqueSubscribersCount: 0,

@@ -129,6 +129,86 @@ export class RevenueCodeGroupBreakdownDto {
 
   @ApiProperty({ example: 9000, description: 'Total paid through this batch' })
   revenue: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'uuid',
+    description: 'Set when these subscriptions came with a bundle',
+  })
+  bundleId: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  bundleName: string | null;
+}
+
+/** Totals of one way of selling a course. */
+export class RevenueChannelTotalsDto {
+  @ApiProperty({ example: 3, description: 'Activation and renewal transactions' })
+  subscriptionsCount: number;
+
+  @ApiProperty({ example: 3 })
+  uniqueStudentsCount: number;
+
+  @ApiProperty({ example: 1500, description: 'Total discount (course or bundle + code)' })
+  discountAmount: number;
+
+  @ApiProperty({ example: 27000, description: 'Total paid' })
+  revenue: number;
+
+  @ApiProperty({ example: 18900 })
+  teacherRevenue: number;
+
+  @ApiProperty({ example: 8100 })
+  platformRevenue: number;
+}
+
+export class RevenueBundleChannelDto extends RevenueChannelTotalsDto {
+  @ApiProperty({ format: 'uuid' })
+  bundleId: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  bundleName: string | null;
+
+  @ApiProperty({ example: 2, description: 'Of which through a payment receipt' })
+  receiptCount: number;
+
+  @ApiProperty({ example: 1, description: 'Of which through a bundle code' })
+  codeCount: number;
+}
+
+export class RevenueChannelPairDto {
+  @ApiProperty({ type: RevenueChannelTotalsDto, description: 'Paid the full price' })
+  withoutDiscount: RevenueChannelTotalsDto;
+
+  @ApiProperty({ type: RevenueChannelTotalsDto, description: 'Paid with a discount' })
+  withDiscount: RevenueChannelTotalsDto;
+}
+
+export class RevenueBundleChannelsDto {
+  @ApiProperty({ type: RevenueChannelTotalsDto, description: 'All bundle sales' })
+  total: RevenueChannelTotalsDto;
+
+  @ApiProperty({ type: RevenueChannelTotalsDto })
+  viaReceipt: RevenueChannelTotalsDto;
+
+  @ApiProperty({ type: RevenueChannelTotalsDto })
+  viaCode: RevenueChannelTotalsDto;
+
+  @ApiProperty({ type: [RevenueBundleChannelDto] })
+  bundles: RevenueBundleChannelDto[];
+}
+
+/** How a course was sold: single receipts, single codes, bundles. */
+export class RevenueChannelsDto {
+  @ApiProperty({ type: RevenueChannelPairDto, description: 'The course alone, payment receipt' })
+  receipt: RevenueChannelPairDto;
+
+  @ApiProperty({ type: RevenueChannelPairDto, description: 'The course alone, activation code' })
+  code: RevenueChannelPairDto;
+
+  @ApiProperty({ type: RevenueBundleChannelsDto, description: 'As part of a bundle' })
+  bundle: RevenueBundleChannelsDto;
 }
 
 export class RevenueCourseInvoiceDto {
@@ -143,6 +223,9 @@ export class RevenueCourseInvoiceDto {
     description: 'Revenue and discounts per code batch sold for this course',
   })
   codeGroups: RevenueCodeGroupBreakdownDto[];
+
+  @ApiProperty({ type: RevenueChannelsDto })
+  channels: RevenueChannelsDto;
 
   @ApiProperty({ type: RevenueSummaryDto })
   summary: RevenueSummaryDto;

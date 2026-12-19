@@ -121,6 +121,8 @@ model Student {
   courseRatings        CourseRating[]
   teacherLikes         TeacherLike[]
   usedCodes            Code[]                @relation("UsedCodes")
+  bundleSubscriptions  BundleSubscription[]
+  bundleRequests       BundleSubscriptionRequest[]
   devices              StudentDevice[]
   offlineVideoLicenses OfflineVideoLicense[]
   playbackSessions     VideoPlaybackSession[]
@@ -167,6 +169,7 @@ model Admin {
   approvedNotifications        Notification[]
   approvedCourses              Course[]
   reviewedSubscriptionRequests SubscriptionRequest[]
+  reviewedBundleRequests       BundleSubscriptionRequest[]
 }
 
 model University {
@@ -182,6 +185,7 @@ model University {
   guestPreferences    GuestPreference[]
   notifications       Notification[]
   advertisements      Advertisement[]
+  bundles             Bundle[]
 
   @@index([provinceId])
 }
@@ -211,6 +215,7 @@ model College {
   studentEnrollments  StudentEnrollment[]
   teacherAffiliations TeacherAffiliation[]
   guestPreferences    GuestPreference[]
+  bundles             Bundle[]
 
   @@index([universityId])
 }
@@ -429,6 +434,7 @@ model Course {
   interests            StudentCourseInterest[]
   courseRatings        CourseRating[]
   offlineVideoLicenses OfflineVideoLicense[]
+  bundleCourses        BundleCourse[]
 
   @@index([teacherId])
   @@index([subjectId])
@@ -469,6 +475,9 @@ model SystemSettings {
   /// code activation, QR payment, points of sale, locked lessons). Hidden by
   /// default, as App Store review expects.
   iosPaidContentVisible Boolean @default(false)
+  /// Bundles: a student who already has an active subscription to some of a
+  /// bundle's courses pays only for the others (shown on the bundle's page).
+  bundleOwnedCoursesDeduction Boolean @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -765,9 +774,12 @@ model QuestionOption {
   @@index([questionId])
 }
 
+/// A batch of codes for one course, or for one bundle (exactly one of
+/// courseId / bundleId is set).
 model CodeGroup {
   id                 String    @id @default(uuid())
-  courseId           String
+  courseId           String?
+  bundleId           String?
   batchName          String
   discountPercentage Decimal   @default(0.00) @db.Decimal(5, 2)
   isForPrinting      Boolean   @default(false)
@@ -778,10 +790,12 @@ model CodeGroup {
   usageLimit         Int?
   createdAt          DateTime  @default(now())
 
-  course Course @relation(fields: [courseId], references: [id])
+  course Course? @relation(fields: [courseId], references: [id])
+  bundle Bundle? @relation(fields: [bundleId], references: [id])
   codes  Code[]
 
   @@index([courseId])
+  @@index([bundleId])
 }
 
 model Code {
@@ -943,8 +957,15 @@ model RevenueTransaction {
   teacherPercentage        Decimal                @db.Decimal(5, 2)
   teacherRevenue           Decimal                @db.Decimal(10, 2)
   platformRevenue          Decimal                @db.Decimal(10, 2)
+  /// Set on the per-course lines of a bundle sale. The bundle's discount is
+  /// stored in courseDiscountPercentage/Amount of each line.
+  bundleId                 String?
+  bundleName               String?
+  /// Same value on every line of one bundle sale.
+  bundleSaleId             String?
 
   @@index([purchasedAt])
+  @@index([bundleId, purchasedAt])
   @@index([studentId, purchasedAt])
   @@index([courseId, purchasedAt])
   @@index([teacherId, purchasedAt])
@@ -987,4 +1008,117 @@ model AppDescription {
   description String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+enum BundlePurchaseSource {
+  CODE
+  RECEIPT
+}
+
+/// A package of courses of one college sold together (admin-made). It is
+/// shown in the app until expiresAt; moving the date later shows it again.
+model Bundle {
+  id                 String   @id @default(uuid())
+  universityId       String
+  collegeId          String
+  name               String
+  description        String?
+  imageUrl           String?
+  discountPercentage Decimal  @default(0.00) @db.Decimal(5, 2)
+  expiresAt          DateTime
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  university    University                  @relation(fields: [universityId], references: [id])
+  college       College                     @relation(fields: [collegeId], references: [id])
+  courses       BundleCourse[]
+  codeGroups    CodeGroup[]
+  subscriptions BundleSubscription[]
+  requests      BundleSubscriptionRequest[]
+
+  @@index([universityId])
+  @@index([collegeId, expiresAt])
+}
+
+model BundleCourse {
+  id        String   @id @default(uuid())
+  bundleId  String
+  courseId  String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  bundle Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([bundleId, courseId])
+  @@index([courseId])
+}
+
+/// A student's purchase of a bundle (a renewal updates the same row). The
+/// courses themselves are StudentSubscription rows like any other purchase;
+/// the money of each sale is in RevenueTransaction (bundleSaleId).
+model BundleSubscription {
+  id                       String               @id @default(uuid())
+  studentId                String
+  bundleId                 String
+  source                   BundlePurchaseSource
+  /// Sum of the base prices of the courses paid for.
+  originalPrice            Decimal              @db.Decimal(10, 2)
+  /// Base prices left out because the student already had those courses.
+  ownedCoursesDeduction    Decimal              @default(0) @db.Decimal(10, 2)
+  bundleDiscountPercentage Decimal              @default(0) @db.Decimal(5, 2)
+  bundleDiscountAmount     Decimal              @default(0) @db.Decimal(10, 2)
+  codeDiscountPercentage   Decimal              @default(0) @db.Decimal(5, 2)
+  codeDiscountAmount       Decimal              @default(0) @db.Decimal(10, 2)
+  finalPrice               Decimal              @db.Decimal(10, 2)
+  /// Courses this purchase subscribed the student to.
+  courseIds                String[]
+  codeId                   String?
+  requestId                String?
+  lastSaleId               String
+  expiresAt                DateTime?
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+
+  student Student @relation(fields: [studentId], references: [id])
+  bundle  Bundle  @relation(fields: [bundleId], references: [id])
+
+  @@unique([studentId, bundleId])
+  @@index([bundleId])
+}
+
+/// Sham Cash receipt for a bundle, reviewed by an admin like a course request.
+/// The price is a snapshot taken when the student sent it.
+model BundleSubscriptionRequest {
+  id                    String                    @id @default(uuid())
+  studentId             String
+  bundleId              String
+  receiptUrl            String
+  receiptFileName       String?
+  receiptMimeType       String?
+  receiptSizeBytes      Int?
+  originalPrice         Decimal                   @db.Decimal(10, 2)
+  ownedCoursesDeduction Decimal                   @default(0) @db.Decimal(10, 2)
+  discountPercentage    Decimal                   @default(0) @db.Decimal(5, 2)
+  discountAmount        Decimal                   @default(0) @db.Decimal(10, 2)
+  finalAmount           Decimal                   @db.Decimal(10, 2)
+  /// Courses to subscribe the student to on approval, with the base price of
+  /// each when the request was sent: [{ courseId, basePrice }].
+  courseLines           Json
+  status                SubscriptionRequestStatus @default(PENDING)
+  note                  String?
+  adminNote             String?
+  reviewedById          String?
+  reviewedAt            DateTime?
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+
+  student    Student @relation(fields: [studentId], references: [id])
+  bundle     Bundle  @relation(fields: [bundleId], references: [id])
+  reviewedBy Admin?  @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  // One PENDING request per student+bundle: partial unique index in SQL.
+  @@index([studentId])
+  @@index([bundleId])
+  @@index([status, createdAt])
 }

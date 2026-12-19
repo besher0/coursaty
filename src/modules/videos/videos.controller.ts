@@ -23,6 +23,7 @@ import {
   VideoDeviceKeyDto,
   VideoSessionDto,
 } from "./dtos/video-session.dto";
+import { VideoContentVersionsDto } from "./dtos/content-versions.dto";
 import { VideosService } from "./videos.service";
 
 @ApiTags("videos")
@@ -111,6 +112,17 @@ export class VideosController {
     @Req() req: any,
   ) {
     return this.videos.renewOfflineLicense(videoId, dto, req.user);
+  }
+
+  @Post("content-versions")
+  @ApiOperation({
+    summary:
+      "Current content version of downloaded videos (a higher one: the video was replaced)",
+  })
+  @ApiOkResponse({ description: "Versions by video id; deleted videos are listed apart" })
+  @UseGuards(JwtAuthGuard)
+  getContentVersions(@Body() dto: VideoContentVersionsDto) {
+    return this.videos.getContentVersions(dto.videoIds);
   }
 
   @Get("offline-license/public-key")

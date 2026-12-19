@@ -28,6 +28,7 @@ export class CodeGroupsController {
       body.validForDays,
       body.validUntil,
       body.usageLimit,
+      body.bundleId,
     );
   }
 
@@ -37,8 +38,12 @@ export class CodeGroupsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiQuery({ name: 'courseId', required: false })
-  list(@Query('courseId') courseId?: string) {
-    return this.financials.listCodeGroups(courseId);
+  @ApiQuery({ name: 'bundleId', required: false })
+  list(
+    @Query('courseId') courseId?: string,
+    @Query('bundleId') bundleId?: string,
+  ) {
+    return this.financials.listCodeGroups(courseId, bundleId);
   }
 
   @Patch(':id')

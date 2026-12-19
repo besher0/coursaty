@@ -75,6 +75,40 @@ describe("admin: codes list shows the course of each code", () => {
       isForPrinting: true,
       courseId: "course-1",
       courseName: "Anatomy 1",
+      bundleId: null,
+      bundleName: null,
+    });
+  });
+
+  it("names the bundle for codes of a bundle batch", async () => {
+    const prisma = {
+      code: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: "code-2",
+            codeValue: "XYZ789",
+            codeGroup: {
+              isForPrinting: false,
+              course: null,
+              bundle: { id: "bundle-1", name: "First semester pack" },
+            },
+          },
+        ]),
+      },
+    };
+    const financials = Object.create(FinancialsService.prototype) as FinancialsService;
+    (financials as any).prisma = prisma;
+
+    const [code] = await financials.listCodes("group-2");
+
+    expect(code).toEqual({
+      id: "code-2",
+      codeValue: "XYZ789",
+      isForPrinting: false,
+      courseId: null,
+      courseName: "First semester pack",
+      bundleId: "bundle-1",
+      bundleName: "First semester pack",
     });
   });
 });

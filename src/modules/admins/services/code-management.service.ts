@@ -280,6 +280,14 @@ export class CodeManagementService {
         course: {
           select: { id: true, name: true, price: true, ...COURSE_PRINT_HEADER_SELECT },
         },
+        bundle: {
+          select: {
+            id: true,
+            name: true,
+            university: { select: { name: true } },
+            college: { select: { name: true } },
+          },
+        },
         codes: {
           select: {
             id: true,
@@ -311,14 +319,27 @@ export class CodeManagementService {
     const inactiveCodes = codesWithPrintingFlag.filter((c) => c.status === 'INACTIVE').length;
     const totalUsage = codesWithPrintingFlag.reduce((sum, c) => sum + c.usageCount, 0);
 
+    // A bundle batch has no course: the bundle's name and college head its pages.
     const { teacher, university, college, department, collegeYear, subject, ...course } =
-      codeGroup.course;
+      codeGroup.course ?? ({} as NonNullable<typeof codeGroup.course>);
+    const bundle = codeGroup.bundle;
+    const printHeader = bundle
+      ? {
+          universityName: bundle.university?.name ?? null,
+          collegeName: bundle.college?.name ?? null,
+          departmentName: null,
+          studyYearName: null,
+          subjectName: `باقة: ${bundle.name}`,
+          teacherName: null,
+        }
+      : toCoursePrintHeader(codeGroup.course);
     return {
       ...codeGroup,
-      course,
-      courseName: course.name,
+      course: codeGroup.course ? course : null,
+      courseName: codeGroup.course ? course.name : bundle?.name ?? null,
+      bundleName: bundle?.name ?? null,
       // Printed at the top of every page of the batch.
-      ...toCoursePrintHeader(codeGroup.course),
+      ...printHeader,
       codes: codesWithPrintingFlag,
       statistics: {
         totalCodes,
