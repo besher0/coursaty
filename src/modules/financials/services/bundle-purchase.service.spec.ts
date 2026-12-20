@@ -57,7 +57,7 @@ describe('BundlePurchaseService', () => {
         findUnique: jest.fn().mockResolvedValue({
           id: 'bundle-1',
           name: 'Year 1 S1',
-          discountPercentage: 20,
+          price: 40000, // 50000 of courses at 20% off
           expiresAt: LATER,
           courses: [{ course: a, courseId: 'a' }, { course: b, courseId: 'b' }, { course: free, courseId: 'f' }],
         }),
@@ -135,6 +135,7 @@ describe('BundlePurchaseService', () => {
           studentId: 'student-1',
           bundleId: 'bundle-1',
           discountPercentage: 10,
+          finalAmount: 45000,
           ownedCoursesDeduction: 0,
           courseLines: [
             { courseId: 'a', basePrice: 30000 },
@@ -173,6 +174,7 @@ describe('BundlePurchaseService', () => {
           studentId: 'student-1',
           bundleId: 'bundle-1',
           discountPercentage: 0,
+          finalAmount: 100,
           courseLines: [{ courseId: 'a', basePrice: 100 }],
           student: { id: 'student-1', name: 'S' },
           bundle: { id: 'bundle-1', name: 'B' },
@@ -198,7 +200,7 @@ describe('BundlePurchaseService', () => {
       bundle: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'bundle-1',
-          discountPercentage: 0,
+          price: 100,
           expiresAt: LATER,
           courses: [{ course: a, courseId: 'a' }],
         }),

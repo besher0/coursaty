@@ -14,9 +14,12 @@ import {
   BundlePurchaseService,
 } from '@/modules/financials/services/bundle-purchase.service';
 import {
+  bundleBasePrice,
+  bundlePriceRatio,
   isCourseSellable,
   isSubscriptionActive,
-  priceBundleLines,
+  priceBundleAtRatio,
+  ratioToDiscountPercentage,
   round2,
   toNumber,
 } from '../bundle-pricing';
@@ -156,7 +159,13 @@ export class BundlesService {
     const sellable = courses
       .filter((course) => isCourseSellable(course, now))
       .map((course) => ({ courseId: course.id, basePrice: toNumber(course.price) }));
-    const price = priceBundleLines(sellable, bundle.discountPercentage);
+    // The admin's price; a course that stopped being sold takes its share
+    // off (price / sum of every course's price, times the sellable ones).
+    const ratio = bundlePriceRatio(
+      bundle.price,
+      courses.map((course) => bundleBasePrice(course)),
+    );
+    const price = priceBundleAtRatio(sellable, ratio);
     return {
       id: bundle.id,
       name: bundle.name,
@@ -168,7 +177,9 @@ export class BundlesService {
       updatedAt: bundle.updatedAt,
       university: bundle.university,
       college: bundle.college,
-      discountPercentage: price.discountPercentage || toNumber(bundle.discountPercentage),
+      /** The price the admin set (after discount, all courses). */
+      price: round2(toNumber(bundle.price)),
+      discountPercentage: ratioToDiscountPercentage(ratio),
       coursesCount: courses.length,
       availableCoursesCount: sellable.length,
       originalPrice: price.originalPrice,
@@ -352,8 +363,8 @@ export class BundlesService {
         courseDiscountPercentage: toNumber(item.course.courseDiscountPercentage),
         teacherVisible: item.course.teacher?.isVisibleToStudents ?? false,
       })),
-      // Courses and discount stay as sold: only editable before the first
-      // sale, receipt or code batch.
+      // The courses stay as sold: only editable before the first sale,
+      // receipt or code batch. The price can always change.
       isLocked: subscriptions.length > 0 || requestsCount > 0 || codeGroups > 0,
       ownedCoursesDeductionEnabled: deduction,
       stats: {
@@ -377,7 +388,10 @@ export class BundlesService {
     };
   }
 
-  /** Checks that every course can go in a bundle of [collegeId]. */
+  /**
+   * Checks that every course can go in a bundle of [collegeId]; returns the
+   * sum of their prices.
+   */
   private async assertCoursesFit(collegeId: string, courseIds: string[]) {
     const now = new Date();
     const courses = await this.prisma.course.findMany({
@@ -413,6 +427,27 @@ export class BundlesService {
         `لا يمكن إضافة هذه الكورسات للباقة: ${problems.join('، ')}`,
       );
     }
+    return round2(courses.reduce((total, course) => total + bundleBasePrice(course), 0));
+  }
+
+  /** The price after discount must be above 0 and at most the courses' sum. */
+  private assertPriceFits(price: number, coursesTotal: number) {
+    if (!(price > 0)) {
+      throw new BadRequestException('سعر الباقة بعد الحسم يجب أن يكون أكبر من صفر');
+    }
+    if (round2(price) > coursesTotal) {
+      throw new BadRequestException(
+        `سعر الباقة (${round2(price)}) أكبر من مجموع أسعار كورساتها (${coursesTotal})`,
+      );
+    }
+  }
+
+  private async coursesTotal(courseIds: string[]) {
+    const courses = await this.prisma.course.findMany({
+      where: { id: { in: courseIds } },
+      select: { price: true, isFree: true },
+    });
+    return round2(courses.reduce((total, course) => total + bundleBasePrice(course), 0));
   }
 
   private parseDate(value: string) {
@@ -433,7 +468,8 @@ export class BundlesService {
     if (expiresAt.getTime() <= Date.now()) {
       throw new BadRequestException('تاريخ انتهاء الباقة يجب أن يكون في المستقبل');
     }
-    await this.assertCoursesFit(college.id, dto.courseIds);
+    const coursesTotal = await this.assertCoursesFit(college.id, dto.courseIds);
+    this.assertPriceFits(dto.price, coursesTotal);
 
     const bundle = await this.prisma.bundle.create({
       data: {
@@ -442,7 +478,7 @@ export class BundlesService {
         name: dto.name.trim(),
         description: dto.description?.trim() || null,
         imageUrl: dto.imageUrl?.trim() || null,
-        discountPercentage: dto.discountPercentage ?? 0,
+        price: round2(dto.price),
         expiresAt,
         courses: {
           create: dto.courseIds.map((courseId, index) => ({
@@ -474,24 +510,30 @@ export class BundlesService {
       dto.courseIds !== undefined &&
       (dto.courseIds.length !== currentIds.length ||
         dto.courseIds.some((courseId, index) => courseId !== currentIds[index]));
-    const discountChanged =
-      dto.discountPercentage !== undefined &&
-      round2(dto.discountPercentage) !== round2(toNumber(bundle.discountPercentage));
-    if (locked && (coursesChanged || discountChanged)) {
+    const priceChanged =
+      dto.price !== undefined && round2(dto.price) !== round2(toNumber(bundle.price));
+    // The price can change at any time (a pending receipt keeps the amount
+    // the student saw); the courses cannot once the bundle was sold.
+    if (locked && coursesChanged) {
       throw new ApiCodeException(
         HttpStatus.CONFLICT,
         'BUNDLE_LOCKED',
-        'لا يمكن تعديل كورسات الباقة أو نسبة الحسم بعد بيعها أو توليد أكواد لها. أنشئ باقة جديدة بدلاً منها',
+        'لا يمكن تعديل كورسات الباقة بعد بيعها أو توليد أكواد لها. أنشئ باقة جديدة بدلاً منها',
       );
     }
-    if (coursesChanged) await this.assertCoursesFit(bundle.collegeId, dto.courseIds!);
+    if (coursesChanged || priceChanged) {
+      const coursesTotal = coursesChanged
+        ? await this.assertCoursesFit(bundle.collegeId, dto.courseIds!)
+        : await this.coursesTotal(currentIds);
+      this.assertPriceFits(priceChanged ? dto.price! : toNumber(bundle.price), coursesTotal);
+    }
 
     const data: Prisma.BundleUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.description !== undefined) data.description = dto.description?.trim() || null;
     if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl?.trim() || null;
     if (dto.expiresAt !== undefined) data.expiresAt = this.parseDate(dto.expiresAt);
-    if (discountChanged) data.discountPercentage = dto.discountPercentage!;
+    if (priceChanged) data.price = round2(dto.price!);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.bundle.update({ where: { id }, data });
@@ -719,7 +761,7 @@ export class BundlesService {
       isAvailable: !card.isExpired && quote.standard.lines.length > 0,
       pricing: {
         originalPrice: quote.standard.originalPrice,
-        discountPercentage: quote.standard.discountPercentage,
+        discountPercentage: ratioToDiscountPercentage(quote.ratio),
         discountAmount: quote.standard.discountAmount,
         finalPrice: quote.standard.finalPrice,
         coursesCount: quote.standard.lines.length,
@@ -731,6 +773,7 @@ export class BundlesService {
             ownedCourses: ownedNames,
             ownedCoursesDeduction: quote.ownedCoursesDeduction,
             originalPrice: quote.personal.originalPrice,
+            discountPercentage: ratioToDiscountPercentage(quote.ratio),
             discountAmount: quote.personal.discountAmount,
             finalPrice: quote.personal.finalPrice,
             payableCoursesCount: quote.personal.lines.length,

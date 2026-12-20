@@ -42,12 +42,14 @@ export class CreateBundleDto {
   @MaxLength(1000)
   imageUrl?: string;
 
-  @ApiPropertyOptional({ minimum: 0, maximum: 100, default: 0 })
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Max(100)
-  discountPercentage?: number;
+  @ApiProperty({
+    description:
+      'Bundle price after discount (at most the sum of its course prices). The discount is worked out from it.',
+    example: 120000,
+  })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  price: number;
 
   @ApiProperty({ description: 'Shown in the app until this date' })
   @IsISO8601()
@@ -89,12 +91,11 @@ export class UpdateBundleDto {
   @IsISO8601()
   expiresAt?: string;
 
-  @ApiPropertyOptional({ description: 'Only before the first sale, request or code batch' })
+  @ApiPropertyOptional({ description: 'Bundle price after discount; can change at any time' })
   @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Max(100)
-  discountPercentage?: number;
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  price?: number;
 
   @ApiPropertyOptional({ type: [String], description: 'Only before the first sale, request or code batch' })
   @IsOptional()

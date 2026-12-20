@@ -16,9 +16,12 @@ import {
   BundleCourseLineInput,
   BundlePrice,
   BundleQuote,
+  bundleBasePrice,
+  bundlePriceRatio,
   isCourseSellable,
   isSubscriptionActive,
-  priceBundleLines,
+  priceBundleAtRatio,
+  priceBundleToTotal,
   quoteBundle,
   splitRevenue,
   toNumber,
@@ -141,7 +144,7 @@ export class BundlePurchaseService {
         name: true,
         description: true,
         imageUrl: true,
-        discountPercentage: true,
+        price: true,
         expiresAt: true,
         university: { select: { id: true, name: true } },
         college: { select: { id: true, name: true } },
@@ -179,6 +182,22 @@ export class BundlePurchaseService {
       where: { id: bundleId },
       include: BUNDLE_PURCHASE_INCLUDE,
     });
+  }
+
+  /** Every course of the bundle with its base price (free = 0). */
+  allLines(bundle: BundleForPurchase): BundleCourseLineInput[] {
+    return bundle.courses.map((item) => ({
+      courseId: item.course.id,
+      basePrice: bundleBasePrice(item.course),
+    }));
+  }
+
+  /** Price after discount / sum of all the bundle's course prices. */
+  ratioOf(bundle: BundleForPurchase): number {
+    return bundlePriceRatio(
+      bundle.price,
+      this.allLines(bundle).map((line) => line.basePrice),
+    );
   }
 
   /** The bundle's sellable courses with their current base price. */
@@ -226,9 +245,10 @@ export class BundlePurchaseService {
       : new Set<string>();
     return {
       ...quoteBundle({
+        allCourses: this.allLines(bundle),
         sellable,
         ownedCourseIds: owned,
-        discountPercentage: bundle.discountPercentage,
+        bundlePrice: bundle.price,
         deductOwnedCourses: deductionEnabled,
       }),
       deductionEnabled,
@@ -432,7 +452,8 @@ export class BundlePurchaseService {
       );
     }
 
-    const price = priceBundleLines(snapshot, request.discountPercentage);
+    // The amount the student was shown and paid, split over the courses.
+    const price = priceBundleToTotal(snapshot, toNumber(request.finalAmount));
     const result = await this.prisma.$transaction(async (tx) => {
       const marked = await tx.bundleSubscriptionRequest.updateMany({
         where: { id, status: 'PENDING' },
@@ -539,9 +560,9 @@ export class BundlePurchaseService {
         'كورسات هذه الباقة غير متاحة حالياً',
       );
     }
-    const price = priceBundleLines(
+    const price = priceBundleAtRatio(
       sellable,
-      bundle.discountPercentage,
+      this.ratioOf(bundle),
       group.discountPercentage,
     );
     const courses = new Map(bundle.courses.map((item) => [item.course.id, item.course]));
@@ -763,7 +784,7 @@ export class BundlePurchaseService {
     const byId = new Map(courses.map((course) => [course.id, course]));
     return requests.map((request) => {
       const lines = this.readCourseLines(request.courseLines);
-      const price = priceBundleLines(lines, request.discountPercentage);
+      const price = priceBundleToTotal(lines, toNumber(request.finalAmount));
       return this.mapRequest(request, price, byId);
     });
   }

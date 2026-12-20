@@ -1024,7 +1024,9 @@ model Bundle {
   name               String
   description        String?
   imageUrl           String?
-  discountPercentage Decimal  @default(0.00) @db.Decimal(5, 2)
+  /// Price after discount, set by the admin. The discount is worked out
+  /// from it: price / sum of the courses' prices.
+  price              Decimal  @default(0.00) @db.Decimal(12, 2)
   expiresAt          DateTime
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
