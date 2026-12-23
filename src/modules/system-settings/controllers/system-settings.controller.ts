@@ -1,8 +1,11 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  Param,
+  ParseIntPipe,
   Patch,
   UploadedFile,
   UseGuards,
@@ -11,6 +14,7 @@ import {
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiBodyOptions,
   ApiConsumes,
   ApiOkResponse,
   ApiOperation,
@@ -20,8 +24,28 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@/modules/auth/guards/roles.guard';
 import { Roles } from '@/modules/auth/roles.decorator';
-import { SystemSettingsService } from '../services/system-settings.service';
-import { UpdateAppConfigDto } from '../dtos/app-config.dto';
+import {
+  PaymentQrSlot,
+  SystemSettingsService,
+} from '../services/system-settings.service';
+import { UpdateAppConfigDto, UpdatePaymentPageDto } from '../dtos/app-config.dto';
+
+function qrSlot(slot: number): PaymentQrSlot {
+  if (slot !== 1 && slot !== 2) {
+    throw new BadRequestException('رقم الصورة يجب أن يكون 1 أو 2');
+  }
+  return slot;
+}
+
+const QR_FILE_BODY: ApiBodyOptions = {
+  schema: {
+    type: 'object',
+    required: ['file'],
+    properties: {
+      file: { type: 'string', format: 'binary' },
+    },
+  },
+};
 
 @ApiTags('system-settings')
 @Controller('system-settings')
@@ -44,31 +68,62 @@ export class SystemSettingsController {
     return this.systemSettings.updateAppConfig(dto);
   }
 
+  // Public: what the payment page shows (images, video, texts).
+  @Get('payment-page')
+  @ApiOperation({
+    summary: 'Payment page: account images, help video and texts',
+  })
+  getPaymentPage() {
+    return this.systemSettings.getPaymentSettings();
+  }
+
+  @Patch('payment-page')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Change the payment page texts and/or help video (admin only)',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  updatePaymentPage(@Body() dto: UpdatePaymentPageDto) {
+    return this.systemSettings.updatePaymentPage(dto);
+  }
+
   @Get('payment-qr')
   @ApiOperation({ summary: 'Get the global payment QR URL' })
   @ApiOkResponse({ description: 'Global payment QR URL' })
   async getPaymentQr() {
-    return { paymentQrUrl: await this.systemSettings.getPaymentQrUrl() };
+    const { paymentQrUrl, paymentQrUrls } =
+      await this.systemSettings.getPaymentSettings();
+    return { paymentQrUrl, paymentQrUrls };
   }
 
   @Patch('payment-qr')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Upload or replace the global payment QR image' })
   @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: ['file'],
-      properties: {
-        file: { type: 'string', format: 'binary' },
-      },
-    },
-  })
+  @ApiBody(QR_FILE_BODY)
   @UseInterceptors(FileInterceptor('file'))
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   updatePaymentQr(@UploadedFile() file: any) {
     return this.systemSettings.updatePaymentQr(file);
+  }
+
+  @Patch('payment-qr/:slot')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Upload or replace account image 1 or 2 of the payment page',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody(QR_FILE_BODY)
+  @UseInterceptors(FileInterceptor('file'))
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  updatePaymentQrSlot(
+    @Param('slot', ParseIntPipe) slot: number,
+    @UploadedFile() file: any,
+  ) {
+    return this.systemSettings.updatePaymentQr(file, qrSlot(slot));
   }
 
   @Delete('payment-qr')
@@ -78,5 +133,14 @@ export class SystemSettingsController {
   @Roles('ADMIN')
   deletePaymentQr() {
     return this.systemSettings.deletePaymentQr();
+  }
+
+  @Delete('payment-qr/:slot')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Delete account image 1 or 2 of the payment page' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  deletePaymentQrSlot(@Param('slot', ParseIntPipe) slot: number) {
+    return this.systemSettings.deletePaymentQr(qrSlot(slot));
   }
 }

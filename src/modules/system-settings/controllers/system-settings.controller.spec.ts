@@ -12,6 +12,8 @@ describe('SystemSettingsController payment QR permissions', () => {
     getPaymentQrUrl: jest.Mock;
     updatePaymentQr: jest.Mock;
     deletePaymentQr: jest.Mock;
+    getPaymentSettings: jest.Mock;
+    updatePaymentPage: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -19,6 +21,13 @@ describe('SystemSettingsController payment QR permissions', () => {
       getPaymentQrUrl: jest.fn().mockResolvedValue('https://cdn.example.com/uploads/payment-qr/system.webp'),
       updatePaymentQr: jest.fn().mockResolvedValue({ paymentQrUrl: 'https://cdn.example.com/uploads/payment-qr/new.webp' }),
       deletePaymentQr: jest.fn().mockResolvedValue({ paymentQrUrl: null }),
+      getPaymentSettings: jest.fn().mockResolvedValue({
+        paymentQrUrl: 'https://cdn.example.com/uploads/payment-qr/system.webp',
+        paymentQrUrls: ['https://cdn.example.com/uploads/payment-qr/system.webp'],
+        paymentVideoUrl: null,
+        paymentPageTexts: { title: 'الدفع والاشتراك' },
+      }),
+      updatePaymentPage: jest.fn().mockResolvedValue({}),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -80,5 +89,62 @@ describe('SystemSettingsController payment QR permissions', () => {
       .expect(403);
 
     expect(systemSettings.deletePaymentQr).not.toHaveBeenCalled();
+  });
+
+  it('uploads into the second image slot', async () => {
+    await request(app.getHttpServer())
+      .patch('/system-settings/payment-qr/2')
+      .set('x-test-role', 'ADMIN')
+      .attach('file', Buffer.from([0x89, 0x50, 0x4e, 0x47]), {
+        filename: 'qr.png',
+        contentType: 'image/png',
+      })
+      .expect(200);
+
+    expect(systemSettings.updatePaymentQr).toHaveBeenCalledWith(expect.anything(), 2);
+  });
+
+  it('refuses a slot other than 1 or 2', async () => {
+    await request(app.getHttpServer())
+      .delete('/system-settings/payment-qr/3')
+      .set('x-test-role', 'ADMIN')
+      .expect(400);
+
+    expect(systemSettings.deletePaymentQr).not.toHaveBeenCalled();
+  });
+
+  it('blocks teacher from deleting the second image', async () => {
+    await request(app.getHttpServer())
+      .delete('/system-settings/payment-qr/2')
+      .set('x-test-role', 'TEACHER')
+      .expect(403);
+
+    expect(systemSettings.deletePaymentQr).not.toHaveBeenCalled();
+  });
+
+  it('serves the payment page publicly', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/system-settings/payment-page')
+      .expect(200);
+
+    expect(res.body.paymentPageTexts.title).toBe('الدفع والاشتراك');
+  });
+
+  it('lets only the admin change the payment page texts', async () => {
+    await request(app.getHttpServer())
+      .patch('/system-settings/payment-page')
+      .set('x-test-role', 'TEACHER')
+      .send({ texts: { title: 'x' } })
+      .expect(403);
+    expect(systemSettings.updatePaymentPage).not.toHaveBeenCalled();
+
+    await request(app.getHttpServer())
+      .patch('/system-settings/payment-page')
+      .set('x-test-role', 'ADMIN')
+      .send({ texts: { title: 'ادفع' } })
+      .expect(200);
+    expect(systemSettings.updatePaymentPage).toHaveBeenCalledWith(
+      expect.objectContaining({ texts: { title: 'ادفع' } }),
+    );
   });
 });

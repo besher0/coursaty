@@ -591,7 +591,9 @@ export class CourseService {
       : this.getCourseDiscountedPrice(basePrice, courseDiscountPct);
     const {
       paymentQrUrl: systemPaymentQrUrl,
+      paymentQrUrls: systemPaymentQrUrls,
       paymentVideoUrl: systemPaymentVideoUrl,
+      paymentPageTexts,
     } = await this.systemSettingsService.getPaymentSettings();
 
     const totalVideos = course.lectures.reduce(
@@ -616,7 +618,10 @@ export class CourseService {
         discountedPrice: priceAfterCourseDiscount,
         isPriceVisible: course.isPriceVisible ?? true,
         paymentQrUrl: systemPaymentQrUrl,
+        // The payment page: every account image set, and its texts.
+        paymentQrUrls: systemPaymentQrUrls,
         paymentVideoUrl: systemPaymentVideoUrl,
+        paymentPageTexts,
         isFree: course.isFree,
         isCompleted: course.isCompleted ?? false,
         locked: !hasAccess,

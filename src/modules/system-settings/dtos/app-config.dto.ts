@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional } from 'class-validator';
+import { IsBoolean, IsObject, IsOptional, IsString } from 'class-validator';
 
 /** Send only the settings to change. */
 export class UpdateAppConfigDto {
@@ -18,4 +18,24 @@ export class UpdateAppConfigDto {
   @IsOptional()
   @IsBoolean()
   bundleOwnedCoursesDeduction?: boolean;
+}
+
+/** Payment page: send only what changes. */
+export class UpdatePaymentPageDto {
+  @ApiPropertyOptional({
+    description:
+      'Texts to change, by key (the others stay). Strings: title, stepsTitle, amountLabel, videoLinkLabel, qrDownloadLabel, courseQrCaption, bundleQrCaption, helpTitle. Lists of steps: courseSteps, bundleSteps.',
+    example: { stepsTitle: 'خطوات الاشتراك', courseSteps: ['...', '...'] },
+  })
+  @IsOptional()
+  @IsObject()
+  texts?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: 'Telegram video explaining the payment; null or empty removes it.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  paymentVideoUrl?: string | null;
 }

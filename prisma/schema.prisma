@@ -467,9 +467,15 @@ model AppReleasePolicy {
 
 model SystemSettings {
   id           Int      @id @default(1)
+  /// The account image(s) students pay to, shown on the app's payment page.
+  /// Either may be null; the page shows the ones that are set.
   paymentQrUrl String?
+  paymentQrUrl2 String?
+  /// The payment page's texts (see payment-page-texts.ts for the keys). A
+  /// missing or empty key shows the built-in default.
+  paymentPageTexts Json?
   /// Telegram video explaining payment and subscription, shown under the
-  /// steps on the app's payment page. Set directly in the database for now.
+  /// steps on the app's payment page (PATCH system-settings/payment-page).
   paymentVideoUrl String?
   /// iPhone app only: show anything about paid content (prices, buying,
   /// code activation, QR payment, points of sale, locked lessons). Hidden by
