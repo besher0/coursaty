@@ -89,6 +89,25 @@ export class UploadsService {
     }
   }
 
+  /** An example receipt shown to students on the receipt upload page. */
+  async uploadReceiptExample(file: any) {
+    const detected = this.validatePaymentImage(file, 'صورة مثال الإيصال');
+    const fileName = `${randomUUID()}${detected.extension}`;
+    const storagePath = `uploads/receipt-examples/${fileName}`;
+    const url = await this.bunny.uploadImage(storagePath, file);
+    return { fileName, fileUrl: url, storagePath };
+  }
+
+  async deleteReceiptExample(storagePath?: string | null) {
+    const normalizedPath = String(storagePath ?? '').replace(/^\/+/, '');
+    if (!normalizedPath.startsWith('uploads/receipt-examples/')) return;
+    try {
+      await this.bunny.deleteStorageFile(normalizedPath);
+    } catch {
+      // The database state is already correct; stale storage can be retried manually.
+    }
+  }
+
   async uploadPaymentQr(file: any) {
     const detected = this.validatePaymentImage(file, 'QR الدفع');
     const fileName = `${randomUUID()}${detected.extension}`;

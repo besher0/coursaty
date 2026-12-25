@@ -468,9 +468,14 @@ model AppReleasePolicy {
 model SystemSettings {
   id           Int      @id @default(1)
   /// The account image(s) students pay to, shown on the app's payment page.
-  /// Either may be null; the page shows the ones that are set.
+  /// Either may be null, but the admin cannot delete the last one left (the
+  /// service refuses); the page shows the ones that are set.
   paymentQrUrl String?
   paymentQrUrl2 String?
+  /// Example receipts shown on the app's «رفع إيصال الدفع» page, so students
+  /// see what to upload. Both optional (no examples is fine).
+  receiptExampleUrl  String?
+  receiptExampleUrl2 String?
   /// The payment page's texts (see payment-page-texts.ts for the keys). A
   /// missing or empty key shows the built-in default.
   paymentPageTexts Json?

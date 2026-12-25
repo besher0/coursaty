@@ -14,6 +14,9 @@ describe('SystemSettingsController payment QR permissions', () => {
     deletePaymentQr: jest.Mock;
     getPaymentSettings: jest.Mock;
     updatePaymentPage: jest.Mock;
+    getPaymentImages: jest.Mock;
+    updateReceiptExample: jest.Mock;
+    deleteReceiptExample: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -28,6 +31,9 @@ describe('SystemSettingsController payment QR permissions', () => {
         paymentPageTexts: { title: 'الدفع والاشتراك' },
       }),
       updatePaymentPage: jest.fn().mockResolvedValue({}),
+      getPaymentImages: jest.fn().mockResolvedValue({ paymentQrUrl: null }),
+      updateReceiptExample: jest.fn().mockResolvedValue({ receiptExampleUrls: [] }),
+      deleteReceiptExample: jest.fn().mockResolvedValue({ receiptExampleUrls: [] }),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -146,5 +152,47 @@ describe('SystemSettingsController payment QR permissions', () => {
     expect(systemSettings.updatePaymentPage).toHaveBeenCalledWith(
       expect.objectContaining({ texts: { title: 'ادفع' } }),
     );
+  });
+
+  it('the payment images by slot are for the admin only', async () => {
+    await request(app.getHttpServer())
+      .get('/system-settings/payment-images')
+      .set('x-test-role', 'TEACHER')
+      .expect(403);
+    await request(app.getHttpServer())
+      .get('/system-settings/payment-images')
+      .set('x-test-role', 'ADMIN')
+      .expect(200);
+    expect(systemSettings.getPaymentImages).toHaveBeenCalledTimes(1);
+  });
+
+  it('the admin uploads and deletes example receipts by slot', async () => {
+    await request(app.getHttpServer())
+      .patch('/system-settings/receipt-example/2')
+      .set('x-test-role', 'ADMIN')
+      .attach('file', Buffer.from([0x89, 0x50, 0x4e, 0x47]), {
+        filename: 'receipt.png',
+        contentType: 'image/png',
+      })
+      .expect(200);
+    expect(systemSettings.updateReceiptExample).toHaveBeenCalledWith(expect.anything(), 2);
+
+    await request(app.getHttpServer())
+      .delete('/system-settings/receipt-example/1')
+      .set('x-test-role', 'ADMIN')
+      .expect(200);
+    expect(systemSettings.deleteReceiptExample).toHaveBeenCalledWith(1);
+  });
+
+  it('refuses teachers and bad slots for example receipts', async () => {
+    await request(app.getHttpServer())
+      .delete('/system-settings/receipt-example/1')
+      .set('x-test-role', 'TEACHER')
+      .expect(403);
+    await request(app.getHttpServer())
+      .delete('/system-settings/receipt-example/0')
+      .set('x-test-role', 'ADMIN')
+      .expect(400);
+    expect(systemSettings.deleteReceiptExample).not.toHaveBeenCalled();
   });
 });

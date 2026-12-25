@@ -14,6 +14,16 @@ export type PaymentQrSlot = 1 | 2;
 
 const QR_FIELD = { 1: 'paymentQrUrl', 2: 'paymentQrUrl2' } as const;
 
+/** The example receipts on the receipt upload page (both optional). */
+const RECEIPT_EXAMPLE_FIELD = {
+  1: 'receiptExampleUrl',
+  2: 'receiptExampleUrl2',
+} as const;
+
+/** Refused: the payment page must keep at least one account image. */
+export const LAST_PAYMENT_QR_MESSAGE =
+  'يجب أن تبقى صورة واحدة على الأقل لحساب الدفع. ارفع الصورة الأخرى أولًا، أو استبدل هذه الصورة بدل حذفها.';
+
 @Injectable()
 export class SystemSettingsService {
   private static readonly SETTINGS_ID = 1;
@@ -84,6 +94,7 @@ export class SystemSettingsService {
     paymentQrUrls: string[];
     paymentVideoUrl: string | null;
     paymentPageTexts: PaymentPageTexts;
+    receiptExampleUrls: string[];
   }> {
     const settings = await this.getSettings();
     const paymentQrUrls = this.qrUrls(settings);
@@ -92,6 +103,7 @@ export class SystemSettingsService {
       paymentQrUrls,
       paymentVideoUrl: settings.paymentVideoUrl ?? null,
       paymentPageTexts: resolvePaymentPageTexts(settings.paymentPageTexts),
+      receiptExampleUrls: this.receiptExampleUrls(settings),
     };
   }
 
@@ -169,6 +181,13 @@ export class SystemSettingsService {
   async deletePaymentQr(slot: PaymentQrSlot = 1) {
     const field = QR_FIELD[slot];
     const previousSettings = await this.getSettings();
+    if (!previousSettings[field]?.trim()) {
+      return this.qrResponse(previousSettings);
+    }
+    const other = QR_FIELD[slot === 1 ? 2 : 1];
+    if (!previousSettings[other]?.trim()) {
+      throw new BadRequestException(LAST_PAYMENT_QR_MESSAGE);
+    }
 
     const settings = await this.prisma.systemSettings.update({
       where: { id: SystemSettingsService.SETTINGS_ID },
@@ -178,6 +197,85 @@ export class SystemSettingsService {
     await this.deletePaymentQrUrl(previousSettings[field]);
 
     return this.qrResponse(settings);
+  }
+
+  /** Every image slot, for the admin page (which slot holds what). */
+  async getPaymentImages() {
+    const settings = await this.getSettings();
+    return {
+      ...this.qrResponse(settings),
+      ...this.receiptExampleResponse(settings),
+    };
+  }
+
+  /** Replaces (or sets) one example receipt. */
+  async updateReceiptExample(file: any, slot: PaymentQrSlot) {
+    const field = RECEIPT_EXAMPLE_FIELD[slot];
+    const previousSettings = await this.getSettings();
+    const uploaded = await this.uploads.uploadReceiptExample(file);
+
+    let settings: Awaited<ReturnType<SystemSettingsService['getSettings']>>;
+    try {
+      settings = await this.prisma.systemSettings.update({
+        where: { id: SystemSettingsService.SETTINGS_ID },
+        data: { [field]: uploaded.fileUrl },
+      });
+    } catch (error) {
+      await this.uploads.deleteReceiptExample(uploaded.storagePath);
+      throw error;
+    }
+
+    await this.uploads.deleteReceiptExample(
+      this.storagePathOf(previousSettings[field]),
+    );
+    return this.receiptExampleResponse(settings);
+  }
+
+  /** Removes one example receipt (both may be removed). */
+  async deleteReceiptExample(slot: PaymentQrSlot) {
+    const field = RECEIPT_EXAMPLE_FIELD[slot];
+    const previousSettings = await this.getSettings();
+    if (!previousSettings[field]) {
+      return this.receiptExampleResponse(previousSettings);
+    }
+    const settings = await this.prisma.systemSettings.update({
+      where: { id: SystemSettingsService.SETTINGS_ID },
+      data: { [field]: null },
+    });
+    await this.uploads.deleteReceiptExample(
+      this.storagePathOf(previousSettings[field]),
+    );
+    return this.receiptExampleResponse(settings);
+  }
+
+  private receiptExampleResponse(settings: {
+    receiptExampleUrl?: string | null;
+    receiptExampleUrl2?: string | null;
+  }) {
+    return {
+      receiptExampleUrl: settings.receiptExampleUrl ?? null,
+      receiptExampleUrl2: settings.receiptExampleUrl2 ?? null,
+      receiptExampleUrls: this.receiptExampleUrls(settings),
+    };
+  }
+
+  private receiptExampleUrls(settings: {
+    receiptExampleUrl?: string | null;
+    receiptExampleUrl2?: string | null;
+  }): string[] {
+    return [settings.receiptExampleUrl, settings.receiptExampleUrl2]
+      .map((url) => url?.trim())
+      .filter((url): url is string => !!url);
+  }
+
+  /** The storage path of a file this server uploaded, else null. */
+  private storagePathOf(url?: string | null) {
+    if (!url) return null;
+    try {
+      return new URL(url).pathname.replace(/^\/+/, '');
+    } catch {
+      return null;
+    }
   }
 
   /** Both slots, as older clients expect `paymentQrUrl` for the first. */

@@ -1,5 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
-import { SystemSettingsService } from './system-settings.service';
+import {
+  LAST_PAYMENT_QR_MESSAGE,
+  SystemSettingsService,
+} from './system-settings.service';
 import { DEFAULT_PAYMENT_PAGE_TEXTS } from '../payment-page-texts';
 
 describe('SystemSettingsService payment QR', () => {
@@ -22,6 +25,11 @@ describe('SystemSettingsService payment QR', () => {
         storagePath: 'uploads/payment-qr/new.webp',
       }),
       deletePaymentQr: jest.fn().mockResolvedValue(undefined),
+      uploadReceiptExample: jest.fn().mockResolvedValue({
+        fileUrl: 'https://cdn.example.com/uploads/receipt-examples/new.webp',
+        storagePath: 'uploads/receipt-examples/new.webp',
+      }),
+      deleteReceiptExample: jest.fn().mockResolvedValue(undefined),
     };
 
     return {
@@ -39,6 +47,7 @@ describe('SystemSettingsService payment QR', () => {
       paymentQrUrls: ['https://cdn.example.com/uploads/payment-qr/old.webp'],
       paymentVideoUrl: null,
       paymentPageTexts: DEFAULT_PAYMENT_PAGE_TEXTS,
+      receiptExampleUrls: [],
     });
   });
 
@@ -55,6 +64,7 @@ describe('SystemSettingsService payment QR', () => {
       paymentQrUrls: [],
       paymentVideoUrl: 'https://t.me/coursaty/123',
       paymentPageTexts: DEFAULT_PAYMENT_PAGE_TEXTS,
+      receiptExampleUrls: [],
     });
   });
 
@@ -97,14 +107,23 @@ describe('SystemSettingsService payment QR', () => {
     expect(uploads.deletePaymentQr).toHaveBeenCalledWith('uploads/payment-qr/new.webp');
   });
 
-  it('deletes the global QR by nulling settings and cleaning old storage', async () => {
+  it('deletes the first image by nulling settings and cleaning old storage', async () => {
     const { service, prisma, uploads } = createService();
-    prisma.systemSettings.update.mockResolvedValueOnce({ id: 1, paymentQrUrl: null });
+    prisma.systemSettings.upsert.mockResolvedValueOnce({
+      id: 1,
+      paymentQrUrl: 'https://cdn.example.com/uploads/payment-qr/old.webp',
+      paymentQrUrl2: 'https://cdn.example.com/uploads/payment-qr/two.webp',
+    });
+    prisma.systemSettings.update.mockResolvedValueOnce({
+      id: 1,
+      paymentQrUrl: null,
+      paymentQrUrl2: 'https://cdn.example.com/uploads/payment-qr/two.webp',
+    });
 
     await expect(service.deletePaymentQr()).resolves.toEqual({
       paymentQrUrl: null,
-      paymentQrUrl2: null,
-      paymentQrUrls: [],
+      paymentQrUrl2: 'https://cdn.example.com/uploads/payment-qr/two.webp',
+      paymentQrUrls: ['https://cdn.example.com/uploads/payment-qr/two.webp'],
     });
 
     expect(prisma.systemSettings.update).toHaveBeenCalledWith({
@@ -112,6 +131,144 @@ describe('SystemSettingsService payment QR', () => {
       data: { paymentQrUrl: null },
     });
     expect(uploads.deletePaymentQr).toHaveBeenCalledWith('uploads/payment-qr/old.webp');
+  });
+
+  describe('at least one account image', () => {
+    it('refuses to delete the last image left (either slot)', async () => {
+      for (const slot of [1, 2] as const) {
+        const { service, prisma, uploads } = createService();
+        prisma.systemSettings.upsert.mockResolvedValueOnce({
+          id: 1,
+          paymentQrUrl: slot === 1 ? 'https://cdn.example.com/uploads/payment-qr/a.webp' : null,
+          paymentQrUrl2: slot === 2 ? 'https://cdn.example.com/uploads/payment-qr/b.webp' : '  ',
+        });
+
+        await expect(service.deletePaymentQr(slot)).rejects.toThrow(
+          LAST_PAYMENT_QR_MESSAGE,
+        );
+        expect(prisma.systemSettings.update).not.toHaveBeenCalled();
+        expect(uploads.deletePaymentQr).not.toHaveBeenCalled();
+      }
+    });
+
+    it('deleting an empty slot changes nothing', async () => {
+      const { service, prisma } = createService();
+      prisma.systemSettings.upsert.mockResolvedValueOnce({
+        id: 1,
+        paymentQrUrl: 'https://cdn.example.com/uploads/payment-qr/a.webp',
+        paymentQrUrl2: null,
+      });
+
+      await expect(service.deletePaymentQr(2)).resolves.toEqual({
+        paymentQrUrl: 'https://cdn.example.com/uploads/payment-qr/a.webp',
+        paymentQrUrl2: null,
+        paymentQrUrls: ['https://cdn.example.com/uploads/payment-qr/a.webp'],
+      });
+      expect(prisma.systemSettings.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('example receipts', () => {
+    const one = 'https://cdn.example.com/uploads/receipt-examples/one.webp';
+    const two = 'https://cdn.example.com/uploads/receipt-examples/two.webp';
+
+    it('are listed in the payment settings, only those set', async () => {
+      const { service, prisma } = createService();
+      prisma.systemSettings.upsert.mockResolvedValueOnce({
+        id: 1,
+        paymentQrUrl: null,
+        receiptExampleUrl: null,
+        receiptExampleUrl2: two,
+      });
+      const settings = await service.getPaymentSettings();
+      expect(settings.receiptExampleUrls).toEqual([two]);
+    });
+
+    it('replaces a slot and deletes the old file', async () => {
+      const { service, prisma, uploads } = createService();
+      prisma.systemSettings.upsert.mockResolvedValueOnce({
+        id: 1,
+        receiptExampleUrl: one,
+        receiptExampleUrl2: null,
+      });
+      prisma.systemSettings.update.mockResolvedValueOnce({
+        id: 1,
+        receiptExampleUrl: 'https://cdn.example.com/uploads/receipt-examples/new.webp',
+        receiptExampleUrl2: null,
+      });
+
+      await expect(
+        service.updateReceiptExample({ buffer: Buffer.from('png') }, 1),
+      ).resolves.toEqual({
+        receiptExampleUrl: 'https://cdn.example.com/uploads/receipt-examples/new.webp',
+        receiptExampleUrl2: null,
+        receiptExampleUrls: [
+          'https://cdn.example.com/uploads/receipt-examples/new.webp',
+        ],
+      });
+      expect(prisma.systemSettings.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: {
+          receiptExampleUrl: 'https://cdn.example.com/uploads/receipt-examples/new.webp',
+        },
+      });
+      expect(uploads.deleteReceiptExample).toHaveBeenCalledWith(
+        'uploads/receipt-examples/one.webp',
+      );
+    });
+
+    it('cleans up the upload if the database update fails', async () => {
+      const { service, prisma, uploads } = createService();
+      prisma.systemSettings.update.mockRejectedValueOnce(new Error('db'));
+      await expect(
+        service.updateReceiptExample({ buffer: Buffer.from('png') }, 2),
+      ).rejects.toThrow('db');
+      expect(uploads.deleteReceiptExample).toHaveBeenCalledWith(
+        'uploads/receipt-examples/new.webp',
+      );
+    });
+
+    it('may delete both (no examples is fine)', async () => {
+      const { service, prisma, uploads } = createService();
+      prisma.systemSettings.upsert.mockResolvedValueOnce({
+        id: 1,
+        receiptExampleUrl: null,
+        receiptExampleUrl2: two,
+      });
+      prisma.systemSettings.update.mockResolvedValueOnce({
+        id: 1,
+        receiptExampleUrl: null,
+        receiptExampleUrl2: null,
+      });
+
+      await expect(service.deleteReceiptExample(2)).resolves.toEqual({
+        receiptExampleUrl: null,
+        receiptExampleUrl2: null,
+        receiptExampleUrls: [],
+      });
+      expect(uploads.deleteReceiptExample).toHaveBeenCalledWith(
+        'uploads/receipt-examples/two.webp',
+      );
+    });
+
+    it('the admin reads every slot by number', async () => {
+      const { service, prisma } = createService();
+      prisma.systemSettings.upsert.mockResolvedValueOnce({
+        id: 1,
+        paymentQrUrl: null,
+        paymentQrUrl2: 'https://cdn.example.com/uploads/payment-qr/b.webp',
+        receiptExampleUrl: one,
+        receiptExampleUrl2: null,
+      });
+      await expect(service.getPaymentImages()).resolves.toEqual({
+        paymentQrUrl: null,
+        paymentQrUrl2: 'https://cdn.example.com/uploads/payment-qr/b.webp',
+        paymentQrUrls: ['https://cdn.example.com/uploads/payment-qr/b.webp'],
+        receiptExampleUrl: one,
+        receiptExampleUrl2: null,
+        receiptExampleUrls: [one],
+      });
+    });
   });
 
   describe('second account image', () => {

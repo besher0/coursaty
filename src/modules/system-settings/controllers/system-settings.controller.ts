@@ -143,4 +143,42 @@ export class SystemSettingsController {
   deletePaymentQrSlot(@Param('slot', ParseIntPipe) slot: number) {
     return this.systemSettings.deletePaymentQr(qrSlot(slot));
   }
+
+  /** Admin: every image slot of the payment and receipt pages, by slot. */
+  @Get('payment-images')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Account images (1, 2) and example receipts (1, 2), by slot',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  getPaymentImages() {
+    return this.systemSettings.getPaymentImages();
+  }
+
+  @Patch('receipt-example/:slot')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Upload or replace example receipt 1 or 2 (receipt upload page)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody(QR_FILE_BODY)
+  @UseInterceptors(FileInterceptor('file'))
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  updateReceiptExample(
+    @Param('slot', ParseIntPipe) slot: number,
+    @UploadedFile() file: any,
+  ) {
+    return this.systemSettings.updateReceiptExample(file, qrSlot(slot));
+  }
+
+  @Delete('receipt-example/:slot')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Delete example receipt 1 or 2' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  deleteReceiptExample(@Param('slot', ParseIntPipe) slot: number) {
+    return this.systemSettings.deleteReceiptExample(qrSlot(slot));
+  }
 }
