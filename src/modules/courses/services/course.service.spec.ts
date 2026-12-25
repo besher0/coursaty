@@ -569,6 +569,7 @@ describe("CourseService course details global payment QR", () => {
       "https://cdn.example.com/uploads/payment-qr/system.webp";
     const course = {
       ...createCourse("course-a", "Course A"),
+      isDiscussionGroupPublic: true,
       telegramUrl: "https://t.me/course_group",
       discussionGroupUrl: "https://chat.example.com/discussion",
       teacher: {
@@ -599,5 +600,80 @@ describe("CourseService course details global payment QR", () => {
       "https://chat.example.com/discussion",
     );
     expect(result.details.teacher).not.toHaveProperty("telegramUrl");
+    expect(result.details.hasDiscussionGroup).toBe(true);
+    expect(result.details.isDiscussionGroupPublic).toBe(true);
+  });
+
+  describe("discussion group access and the teacher's Telegram", () => {
+    const qr = "https://cdn.example.com/uploads/payment-qr/system.webp";
+    const build = (overrides: Record<string, unknown>) => {
+      const course = {
+        ...createCourse("course-a", "Course A"),
+        isFree: false,
+        telegramUrl: "https://t.me/course_group",
+        discussionGroupUrl: null,
+        teacher: {
+          id: "teacher-1",
+          name: "Teacher One",
+          image: null,
+          instagramUrl: null,
+          telegramUsername: "teacher_one",
+          isVisibleToStudents: true,
+        },
+        ...overrides,
+      };
+      const prisma: any = {
+        course: { findUnique: jest.fn().mockResolvedValue(course) },
+        lecture: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      return new CourseService(
+        prisma,
+        {} as any,
+        {} as any,
+        {
+          getPaymentSettings: jest
+            .fn()
+            .mockResolvedValue({ paymentQrUrl: qr, paymentVideoUrl: null }),
+        } as any,
+      );
+    };
+
+    it("a subscribers-only group: no link for a guest, but the app knows it exists", async () => {
+      const result: any = await build({
+        isDiscussionGroupPublic: false,
+      }).getCourseDetails("course-a");
+      expect(result.details.telegramUrl).toBeNull();
+      expect(result.details.discussionGroupUrl).toBeNull();
+      expect(result.details.hasDiscussionGroup).toBe(true);
+      expect(result.details.isDiscussionGroupPublic).toBe(false);
+    });
+
+    it("a group open to everyone: the link for a guest too", async () => {
+      const result: any = await build({
+        isDiscussionGroupPublic: true,
+      }).getCourseDetails("course-a");
+      expect(result.details.telegramUrl).toBe("https://t.me/course_group");
+    });
+
+    it("a free course: everyone has it, so everyone gets the link", async () => {
+      const result: any = await build({
+        isFree: true,
+        isDiscussionGroupPublic: false,
+      }).getCourseDetails("course-a");
+      expect(result.details.telegramUrl).toBe("https://t.me/course_group");
+    });
+
+    it("no group: hasDiscussionGroup is false", async () => {
+      const result: any = await build({
+        telegramUrl: null,
+        discussionGroupUrl: "  ",
+      }).getCourseDetails("course-a");
+      expect(result.details.hasDiscussionGroup).toBe(false);
+    });
+
+    it("gives the teacher's Telegram username to everyone", async () => {
+      const result: any = await build({}).getCourseDetails("course-a");
+      expect(result.details.teacher.telegramUsername).toBe("teacher_one");
+    });
   });
 });

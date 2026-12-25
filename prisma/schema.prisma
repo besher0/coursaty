@@ -136,6 +136,8 @@ model Teacher {
   description         String?
   image               String?
   instagramUrl        String?
+  /// Telegram username without «@» (students write to the teacher).
+  telegramUsername    String?
   isVisibleToStudents Boolean  @default(false)
   likesCount          Int      @default(0)
   createdAt           DateTime @default(now())
@@ -411,6 +413,9 @@ model Course {
   introVideoUrl            String?
   discussionGroupUrl       String?
   telegramUrl              String?
+  /// The discussion group (telegramUrl) is open to everyone, not only to
+  /// the course's subscribers.
+  isDiscussionGroupPublic  Boolean      @default(false)
   paymentQrUrl             String?
   status                   CourseStatus @default(PENDING)
   teacherPercentage        Decimal      @default(0.0)

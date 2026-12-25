@@ -161,4 +161,13 @@ export class CreateCourseDto {
   @IsOptional()
   @IsString()
   telegramUrl?: string | null;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "The discussion group (telegramUrl) is open to everyone; false: only the course's subscribers get its link. The teacher can change it any time.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDiscussionGroupPublic?: boolean;
 }

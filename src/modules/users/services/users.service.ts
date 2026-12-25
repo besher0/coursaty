@@ -14,6 +14,7 @@ import { ChangePasswordDto } from "../dtos/change-password.dto";
 import { EnrollmentsService } from "@/modules/students/services/enrollments.service";
 import * as bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
+import { normalizeTelegramUsername } from "../telegram-username";
 
 @Injectable()
 export class UsersService {
@@ -248,6 +249,10 @@ export class UsersService {
       if (dto.image !== undefined) teacherUpdateData.image = dto.image;
       if (dto.instagramUrl !== undefined)
         teacherUpdateData.instagramUrl = dto.instagramUrl;
+      if (dto.telegramUsername !== undefined)
+        teacherUpdateData.telegramUsername = normalizeTelegramUsername(
+          dto.telegramUsername,
+        );
 
       if (Object.keys(teacherUpdateData).length > 0) {
         await this.prisma.teacher.update({

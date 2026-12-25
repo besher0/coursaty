@@ -281,7 +281,11 @@ export class DashboardService {
             instagramUrl: course.teacher.instagramUrl ?? null,
           }
         : null,
-      telegramUrl: course.telegramUrl ?? null,
+      // A subscribers-only group's link is given only by the course page,
+      // to those who have the course.
+      telegramUrl: course.isDiscussionGroupPublic === true
+        ? course.telegramUrl ?? null
+        : null,
       studentsCount: course._count?.subscriptions ?? 0,
     };
   }
@@ -2028,7 +2032,10 @@ export class DashboardService {
             instagramUrl: course.teacher.instagramUrl ?? null,
           }
         : null,
-      telegramUrl: course.telegramUrl ?? null,
+      // See buildCourseCard: a subscribers-only group only on the course page.
+      telegramUrl: course.isDiscussionGroupPublic === true
+        ? course.telegramUrl ?? null
+        : null,
     }));
 
     return {
@@ -2038,6 +2045,7 @@ export class DashboardService {
         description: teacher.description,
         image: teacher.image,
         instagramUrl: teacher.instagramUrl ?? null,
+        telegramUsername: teacher.telegramUsername ?? null,
         likesCount: teacher._count.teacherLikes,
         coursesCount: totalCourses,
       },

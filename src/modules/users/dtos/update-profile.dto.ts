@@ -54,4 +54,14 @@ export class UpdateProfileDto {
   @IsString()
   @IsOptional()
   instagramUrl?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Teacher Telegram username («name», «@name» or a t.me link; stored without «@»). Empty text removes it. Students see it on the course page.",
+    example: "ahmad_teacher",
+  })
+  @IsString()
+  @IsOptional()
+  @MaxLength(64)
+  telegramUsername?: string;
 }

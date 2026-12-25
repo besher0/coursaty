@@ -231,6 +231,7 @@ export class CourseService {
         introVideoUrl: dto.introVideoUrl,
         discussionGroupUrl: dto.discussionGroupUrl,
         telegramUrl: dto.telegramUrl ?? null,
+        isDiscussionGroupPublic: dto.isDiscussionGroupPublic ?? false,
         status: "PENDING",
         teacherPercentage: 0,
       },
@@ -378,6 +379,8 @@ export class CourseService {
     if (dto.discussionGroupUrl !== undefined)
       data.discussionGroupUrl = dto.discussionGroupUrl;
     if (dto.telegramUrl !== undefined) data.telegramUrl = dto.telegramUrl;
+    if (dto.isDiscussionGroupPublic !== undefined)
+      data.isDiscussionGroupPublic = dto.isDiscussionGroupPublic;
     if (dto.categoryId !== undefined) {
       if (!dto.categoryId)
         throw new BadRequestException("لا يمكن أن يكون categoryId فارغا");
@@ -576,6 +579,13 @@ export class CourseService {
     const isExpired = !!course.expiresAt && course.expiresAt.getTime() <= nowTs;
     const hasAccess =
       course.isFree || isOwnerOrAdmin || (isSubscribed && !isExpired);
+    // A subscribers-only group: its link only for those who have the course
+    // (the app still shows the group, and offers to subscribe).
+    const groupLinkVisible =
+      course.isDiscussionGroupPublic === true || hasAccess;
+    const hasDiscussionGroup = Boolean(
+      course.telegramUrl?.trim() || course.discussionGroupUrl?.trim(),
+    );
     const expiresInSeconds = course.expiresAt
       ? Math.max(0, Math.floor((course.expiresAt.getTime() - nowTs) / 1000))
       : null;
@@ -639,6 +649,7 @@ export class CourseService {
           name: course.teacher.name,
           image: course.teacher.image,
           instagramUrl: course.teacher.instagramUrl ?? null,
+          telegramUsername: course.teacher.telegramUsername ?? null,
         },
         duration: courseDuration,
         isCompleted: course.isCompleted ?? false,
@@ -648,8 +659,12 @@ export class CourseService {
         isExpired,
         description: course.description,
         introVideoUrl: course.introVideoUrl,
-        discussionGroupUrl: course.discussionGroupUrl ?? null,
-        telegramUrl: course.telegramUrl ?? null,
+        discussionGroupUrl: groupLinkVisible
+          ? course.discussionGroupUrl ?? null
+          : null,
+        telegramUrl: groupLinkVisible ? course.telegramUrl ?? null : null,
+        hasDiscussionGroup,
+        isDiscussionGroupPublic: course.isDiscussionGroupPublic === true,
         instagramUrl: course.teacher.instagramUrl ?? null,
         studentsCount: course._count.subscriptions,
         year: course.collegeYear?.academicYear
