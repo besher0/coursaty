@@ -13,12 +13,14 @@ import {
 } from 'class-validator';
 
 export class CreateCodeGroupDto {
-  @ApiPropertyOptional({ description: 'The course of the batch (or bundleId)' })
+  @ApiPropertyOptional({ description: 'The course of the batch' })
   @IsOptional()
   @IsUUID('4')
   courseId?: string;
 
-  @ApiPropertyOptional({ description: 'The bundle of the batch (or courseId)' })
+  @ApiPropertyOptional({
+    description: 'Refused: bundles have no codes any more (kept so older admin apps get a clear message)',
+  })
   @IsOptional()
   @IsUUID('4')
   bundleId?: string;

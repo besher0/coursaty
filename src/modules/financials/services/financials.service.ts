@@ -452,16 +452,15 @@ export class FinancialsService {
     usageLimit?: number,
     bundleId?: string,
   ) {
-    // A batch is for one course or for one bundle, never both.
-    if (!courseId === !bundleId) {
-      throw new BadRequestException("حدد الكورس أو الباقة لمجموعة الأكواد");
-    }
+    // Bundles are sold by payment receipt only (2026-12-27): no new code
+    // batches for a bundle. Bundle codes made before still redeem.
     if (bundleId) {
-      const bundle = await this.prisma.bundle.findUnique({
-        where: { id: bundleId },
-        select: { id: true },
-      });
-      if (!bundle) throw new NotFoundException("الباقة غير موجودة");
+      throw new BadRequestException(
+        "لا توجد أكواد للباقات: يشترك الطلاب بالباقة عبر إيصال الدفع فقط",
+      );
+    }
+    if (!courseId) {
+      throw new BadRequestException("حدد الكورس لمجموعة الأكواد");
     }
     this.ensureValidCodeExpiry(validForDays, validUntil);
     const normalizedPrefix = this.normalizePrefix(prefix);
