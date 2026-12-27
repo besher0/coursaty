@@ -30,6 +30,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { ProvincesModule } from './modules/provinces/provinces.module';
 import { SystemSettingsModule } from './modules/system-settings/system-settings.module';
 import { VideosModule } from './modules/videos/videos.module';
+import { PasswordResetModule } from './modules/password-reset/password-reset.module';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { VideosModule } from './modules/videos/videos.module';
     ProvincesModule,
     SystemSettingsModule,
     VideosModule,
+    PasswordResetModule,
   ],
   providers: [
     {

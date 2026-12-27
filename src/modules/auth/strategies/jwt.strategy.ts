@@ -46,11 +46,21 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         loginDesktopDeviceId: true,
         loginDeviceResetAt: true,
         loginDeviceExempt: true,
+        passwordResetAt: true,
       },
     });
 
     if (!user || user.status === 'deleted') {
       throw new UnauthorizedException('الحساب محذوف أو غير موجود');
+    }
+
+    // A password reset (Telegram bot) ends every session issued before it.
+    if (user.passwordResetAt) {
+      const issuedAt = Number(payload?.iat);
+      const resetAt = Math.floor(user.passwordResetAt.getTime() / 1000);
+      if (!Number.isFinite(issuedAt) || issuedAt < resetAt) {
+        throw new UnauthorizedException('تم تغيير كلمة المرور، سجّل الدخول من جديد');
+      }
     }
 
     if (

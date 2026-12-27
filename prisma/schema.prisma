@@ -95,6 +95,9 @@ model User {
   /// `windows_`, see auth/student-device-lock.ts).
   loginDesktopDeviceId      String?
   loginDesktopDeviceBoundAt DateTime?
+  /// Set when the password is reset through the Telegram bot: tokens issued
+  /// before it are void (every role), so a stolen session ends with it.
+  passwordResetAt           DateTime?
 
   videoInteractions    VideoInteraction[]
   createdNotifications Notification[]     @relation("CreatedNotifications")
@@ -102,8 +105,31 @@ model User {
   offlineVideoLicenses OfflineVideoLicense[]
   playbackSessions     VideoPlaybackSession[]
   fileAccessSessions   FileAccessSession[]
+  passwordResetCodes   PasswordResetCode[]
 
   @@index([userableId, userableType])
+}
+
+/// A one-time code the Telegram bot sent to the owner of the account's phone
+/// number (see modules/password-reset). Only hashes are stored.
+model PasswordResetCode {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Telegram user (= private chat) the code was sent to.
+  telegramUserId String
+  codeHash       String
+  attempts       Int       @default(0)
+  expiresAt      DateTime
+  /// Set once the right code was entered: the app then gets a reset token.
+  verifiedAt     DateTime?
+  resetTokenHash String?   @unique
+  /// Set when the password was changed with it, or when a newer code replaced it.
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([telegramUserId, createdAt])
 }
 
 model Student {
