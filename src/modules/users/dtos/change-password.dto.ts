@@ -1,11 +1,15 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, MinLength } from 'class-validator';
 
 export class ChangePasswordDto {
-  @ApiProperty({ description: 'Current account password' })
+  /**
+   * No longer checked: a signed-in user changes the password with the new one
+   * only. Older apps still send it, so it is accepted and ignored.
+   */
+  @ApiPropertyOptional({ description: 'Ignored (sent by older app versions)' })
+  @IsOptional()
   @IsString()
-  @MinLength(8)
-  currentPassword: string;
+  currentPassword?: string;
 
   @ApiProperty({ description: 'New account password' })
   @IsString()

@@ -10,6 +10,9 @@ by sharing it from their own Telegram account.
 2. Bot: the user taps «📱 مشاركة رقمي». Telegram sends the number of the sender's own account
    (`contact.user_id === from.id`; a forwarded contact is refused).
 3. If an account has that number (`963 9…` → `09…`), the bot sends a 6-digit code, valid 10 minutes.
+   The instructions come first, then the code alone in its own message with a «📋 نسخ الرمز»
+   button (`copy_text`, Bot API 7.11); if Telegram refuses the button the code is sent without it.
+   The app fills a copied code by itself on return (Android, Windows) or with «لصق الرمز».
 4. App: phone + code → `POST /v2/auth/password-reset/verify` → `resetToken` (15 minutes).
 5. App: new password → `POST /v2/auth/password-reset/complete`. Every session issued before
    it stops working (`User.passwordResetAt`, checked in `JwtStrategy`), and the bot tells the

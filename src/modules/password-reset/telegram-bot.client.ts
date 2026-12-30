@@ -10,7 +10,11 @@ export type TelegramReplyMarkup =
       one_time_keyboard?: boolean;
       is_persistent?: boolean;
     }
-  | { remove_keyboard: true };
+  | { remove_keyboard: true }
+  | {
+      // copy_text (Bot API 7.11): a tap copies `text` to the clipboard.
+      inline_keyboard: { text: string; copy_text: { text: string } }[][];
+    };
 
 /**
  * The few Bot API calls the password-reset bot needs. The token comes from
@@ -60,7 +64,12 @@ export class TelegramBotClient {
     }
   }
 
-  async sendMessage(chatId: string | number, text: string, replyMarkup?: TelegramReplyMarkup) {
+  /** Sends a message; false when Telegram refused it (already logged). */
+  async sendMessage(
+    chatId: string | number,
+    text: string,
+    replyMarkup?: TelegramReplyMarkup,
+  ): Promise<boolean> {
     try {
       await this.call('sendMessage', {
         chat_id: chatId,
@@ -69,8 +78,10 @@ export class TelegramBotClient {
         disable_web_page_preview: true,
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       });
+      return true;
     } catch (err: any) {
       this.logger.warn(err?.message ?? 'Telegram sendMessage failed');
+      return false;
     }
   }
 }

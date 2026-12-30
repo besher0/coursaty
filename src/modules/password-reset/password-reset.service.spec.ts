@@ -87,7 +87,7 @@ function setup(extraUsers: Row[] = []) {
     ...extraUsers,
   ];
   const prisma = fakePrisma(users);
-  const bot = { sendMessage: jest.fn().mockResolvedValue(undefined) };
+  const bot = { sendMessage: jest.fn().mockResolvedValue(true) };
   const config = { get: jest.fn((key: string) => (key === 'JWT_SECRET' ? 'test-secret' : undefined)) };
   const service = new PasswordResetService(prisma, bot as any, config as any);
   return { service, prisma, bot, users };
@@ -149,6 +149,38 @@ describe('PasswordResetService', () => {
     await expect(service.completeReset(resetToken, 'other-pass', 'other-pass')).rejects.toThrow(
       INVALID_RESET_TOKEN_MESSAGE,
     );
+  });
+
+  it('sends the code alone in its own message with a copy button', async () => {
+    const { service, bot } = setup();
+
+    await service.handleUpdate(contactUpdate(42, '963912345678'));
+
+    const [chatId, text, markup] = bot.sendMessage.mock.calls.at(-1);
+    const code = sentCode(bot);
+    expect(chatId).toBe(42);
+    expect(text).toBe(`<code>${code}</code>`);
+    expect(markup).toEqual({
+      inline_keyboard: [[{ text: expect.any(String), copy_text: { text: code } }]],
+    });
+    // The instructions come just before it and take the share keyboard away.
+    const [, instructions, before] = bot.sendMessage.mock.calls.at(-2);
+    expect(instructions).toContain('لا تشارك هذا الرمز');
+    expect(instructions).not.toMatch(/\d{6}/);
+    expect(before).toEqual({ remove_keyboard: true });
+  });
+
+  it('sends the code without the button when Telegram refuses it', async () => {
+    const { service, bot } = setup();
+    bot.sendMessage.mockImplementation(async (_id: unknown, _text: string, markup?: any) =>
+      !markup?.inline_keyboard,
+    );
+
+    await service.handleUpdate(contactUpdate(42, '963912345678'));
+
+    const last = bot.sendMessage.mock.calls.at(-1);
+    expect(last[1]).toMatch(/^<code>\d{6}<\/code>$/);
+    expect(last[2]).toBeUndefined();
   });
 
   it('refuses a contact that is not the sender’s own number', async () => {

@@ -18,6 +18,7 @@ export const RESET_CODES_PER_HOUR = 5;
 export const RESET_CODE_COOLDOWN_MS = 60 * 1000;
 
 const SHARE_BUTTON = '📱 مشاركة رقمي';
+const COPY_CODE_BUTTON = '📋 نسخ الرمز';
 
 export const INVALID_CODE_MESSAGE =
   'الرمز غير صحيح أو انتهت صلاحيته. اطلب رمزاً جديداً من بوت كورساتي.';
@@ -187,17 +188,22 @@ export class PasswordResetService {
     await this.bot.sendMessage(
       chatId,
       [
-        'رمز إعادة تعيين كلمة المرور في كورساتي:',
+        'رمز إعادة تعيين كلمة المرور في كورساتي في الرسالة التالية 👇',
         '',
-        `<code>${code}</code>`,
-        '',
-        `اكتبه في التطبيق خلال ${RESET_CODE_TTL_MS / 60000} دقائق.`,
+        `انسخه بزر «${COPY_CODE_BUTTON}» وارجع إلى التطبيق خلال ${RESET_CODE_TTL_MS / 60000} دقائق، فيُلصق الرمز تلقائياً أو بزر «لصق الرمز».`,
         '⚠️ لا تشارك هذا الرمز مع أي أحد، فريق كورساتي لن يطلبه منك أبداً.',
         '',
         'لطلب رمز جديد أرسل /start',
       ].join('\n'),
       { remove_keyboard: true },
     );
+    // The code alone in its own message, so it copies cleanly (a tap on it,
+    // a long press, or the copy button) and shows in the notification.
+    const sent = await this.bot.sendMessage(chatId, `<code>${code}</code>`, {
+      inline_keyboard: [[{ text: COPY_CODE_BUTTON, copy_text: { text: code } }]],
+    });
+    // A Telegram that refuses the button still gets the code.
+    if (!sent) await this.bot.sendMessage(chatId, `<code>${code}</code>`);
   }
 
   private shareKeyboard(): TelegramReplyMarkup {

@@ -3,7 +3,6 @@
   ForbiddenException,
   Injectable,
   NotFoundException,
-  UnauthorizedException,
 } from "@nestjs/common";
 import { PrismaService } from "@/prisma/prisma.service";
 import { ConflictException } from "@nestjs/common";
@@ -429,14 +428,6 @@ export class UsersService {
 
     if (dto.newPassword !== dto.confirmNewPassword) {
       throw new BadRequestException("تأكيد كلمة المرور غير مطابق");
-    }
-
-    const isCurrentPasswordValid = await bcrypt.compare(
-      dto.currentPassword,
-      user.password,
-    );
-    if (!isCurrentPasswordValid) {
-      throw new UnauthorizedException("كلمة المرور الحالية غير صحيحة");
     }
 
     const isSamePassword = await bcrypt.compare(dto.newPassword, user.password);
