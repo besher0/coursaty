@@ -579,6 +579,11 @@ export class CourseService {
     const isExpired = !!course.expiresAt && course.expiresAt.getTime() <= nowTs;
     const hasAccess =
       course.isFree || isOwnerOrAdmin || (isSubscribed && !isExpired);
+    // A receipt the student sent and the admin has not reviewed yet: the app
+    // shows «طلبك قيد المعالجة» instead of the subscribe button.
+    const pendingRequest = hasAccess
+      ? null
+      : await this.findPendingSubscriptionRequest(user, course.id);
     // A subscribers-only group: its link only for those who have the course
     // (the app still shows the group, and offers to subscribe).
     const groupLinkVisible =
@@ -635,6 +640,7 @@ export class CourseService {
         isFree: course.isFree,
         isCompleted: course.isCompleted ?? false,
         locked: !hasAccess,
+        pendingRequest,
       },
       details: {
         categoryId: course.categoryId,
@@ -1431,6 +1437,28 @@ export class CourseService {
     )
       return false;
     return true;
+  }
+
+  /// The student's receipt for this course that waits for the admin, if any.
+  private async findPendingSubscriptionRequest(
+    user: { userId: string | number; type: string } | undefined,
+    courseId: string,
+  ): Promise<{ id: string; createdAt: Date } | null> {
+    if (!user || user.type !== "STUDENT") return null;
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: String(user.userId) },
+      select: { userableId: true },
+    });
+    if (!dbUser) return null;
+    return this.prisma.subscriptionRequest.findFirst({
+      where: {
+        studentId: dbUser.userableId,
+        courseId: String(courseId),
+        status: "PENDING",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, createdAt: true },
+    });
   }
 
   private async assertCourseOwnership(

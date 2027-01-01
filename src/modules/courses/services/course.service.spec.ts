@@ -676,4 +676,73 @@ describe("CourseService course details global payment QR", () => {
       expect(result.details.teacher.telegramUsername).toBe("teacher_one");
     });
   });
+
+  describe("a receipt waiting for the admin", () => {
+    const qr = "https://cdn.example.com/uploads/payment-qr/system.webp";
+    const student = { userId: "user-1", type: "STUDENT" };
+    const build = (
+      pending: { id: string; createdAt: Date } | null,
+      overrides: Record<string, unknown> = {},
+    ) => {
+      const prisma: any = {
+        course: {
+          findUnique: jest.fn().mockResolvedValue({
+            ...createCourse("course-a", "Course A"),
+            ...overrides,
+          }),
+        },
+        lecture: { findMany: jest.fn().mockResolvedValue([]) },
+        user: {
+          findUnique: jest.fn().mockResolvedValue({ userableId: "student-1" }),
+        },
+        studentSubscription: { findUnique: jest.fn().mockResolvedValue(null) },
+        subscriptionRequest: { findFirst: jest.fn().mockResolvedValue(pending) },
+      };
+      const service = new CourseService(
+        prisma,
+        {} as any,
+        {} as any,
+        {
+          getPaymentSettings: jest
+            .fn()
+            .mockResolvedValue({ paymentQrUrl: qr, paymentVideoUrl: null }),
+        } as any,
+      );
+      return { service, prisma };
+    };
+
+    it("is sent to the student who sent it", async () => {
+      const pending = { id: "req-1", createdAt: new Date("2027-01-01") };
+      const { service, prisma } = build(pending);
+      const result: any = await service.getCourseDetails("course-a", student);
+      expect(result.course.pendingRequest).toEqual(pending);
+      expect(prisma.subscriptionRequest.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            studentId: "student-1",
+            courseId: "course-a",
+            status: "PENDING",
+          },
+        }),
+      );
+    });
+
+    it("is null without one, for guests and for a course already open", async () => {
+      expect(
+        ((await build(null).service.getCourseDetails("course-a", student)) as any)
+          .course.pendingRequest,
+      ).toBeNull();
+      const guest = build({ id: "req-1", createdAt: new Date() });
+      expect(
+        ((await guest.service.getCourseDetails("course-a")) as any).course
+          .pendingRequest,
+      ).toBeNull();
+      expect(guest.prisma.subscriptionRequest.findFirst).not.toHaveBeenCalled();
+      const free = build({ id: "req-1", createdAt: new Date() }, { isFree: true });
+      expect(
+        ((await free.service.getCourseDetails("course-a", student)) as any).course
+          .pendingRequest,
+      ).toBeNull();
+    });
+  });
 });
