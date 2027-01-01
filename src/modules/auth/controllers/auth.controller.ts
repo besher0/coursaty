@@ -1,9 +1,10 @@
-import { Body, Controller, Headers, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from '../services/auth.service';
 import { RegisterDto } from '../dtos/register.dto';
 import { LoginDto } from '../dtos/login.dto';
 import { RegisterCompleteDto } from '../dtos/register-complete.dto';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../guards/optional-jwt-auth.guard';
 import { LOGIN_DEVICE_HEADER } from '../student-device-lock';
 
@@ -38,5 +39,19 @@ export class AuthController {
     @Headers(LOGIN_DEVICE_HEADER) headerDeviceId?: string,
   ) {
     return this.auth.login(dto, headerDeviceId);
+  }
+
+  /**
+   * Whether this session still works. The apps ask on start, on coming back
+   * and every few minutes, and sign out on the 401 the JWT check answers when
+   * the session ended (password reset, student device reset, deleted account).
+   */
+  @Get('session')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Check that the current session is still valid' })
+  @ApiOkResponse({ description: '{ active: true }; 401 when the session ended' })
+  session() {
+    return { active: true };
   }
 }

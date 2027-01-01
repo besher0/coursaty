@@ -23,6 +23,22 @@ export const StudentDeviceErrorCode = {
   SESSION_DEVICE_MISMATCH: 'AUTH_SESSION_DEVICE_MISMATCH',
 } as const;
 
+/**
+ * A session the server ended (password reset, deleted account): the apps
+ * sign out on it. Other 401s (wrong sign-in details, a student-only feature)
+ * carry another code; passport's own 401 (expired or bad token) has none.
+ */
+export const SESSION_ENDED_CODE = 'AUTH_SESSION_ENDED';
+
+export function sessionEnded(message: string) {
+  return new UnauthorizedException({
+    statusCode: 401,
+    error: SESSION_ENDED_CODE,
+    code: SESSION_ENDED_CODE,
+    message,
+  });
+}
+
 /** On unless STUDENT_SINGLE_DEVICE_ENFORCE is explicitly false/0/off/no. */
 export function isStudentDeviceLockEnforced(config?: ConfigService) {
   const raw = String(config?.get('STUDENT_SINGLE_DEVICE_ENFORCE') ?? '')

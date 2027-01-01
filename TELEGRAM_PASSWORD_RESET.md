@@ -16,7 +16,10 @@ by sharing it from their own Telegram account.
 4. App: phone + code → `POST /v2/auth/password-reset/verify` → `resetToken` (15 minutes).
 5. App: new password → `POST /v2/auth/password-reset/complete`. Every session issued before
    it stops working (`User.passwordResetAt`, checked in `JwtStrategy`), and the bot tells the
-   owner the password changed.
+   owner the password changed. Their requests get a 401 with `code: AUTH_SESSION_ENDED` (a
+   student's device reset: `AUTH_SESSION_DEVICE_MISMATCH`), on which the apps sign out — phone
+   or Windows, open (next request, or `GET /v2/auth/session`, asked on coming back and every
+   3 minutes) or closed (at the next start).
 
 Limits: 5 wrong entries per code, only the newest code works, 1 code per minute, 5 codes per hour
 per account and per Telegram user. Admin accounts are never reset this way. Only HMAC hashes of codes

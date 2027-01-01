@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
@@ -11,6 +11,7 @@ import {
   LOGIN_DEVICE_HEADER,
   loginDeviceSlotData,
   normalizeLoginDeviceId,
+  sessionEnded,
   studentSessionDeviceMismatch,
 } from '../student-device-lock';
 
@@ -51,7 +52,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
 
     if (!user || user.status === 'deleted') {
-      throw new UnauthorizedException('الحساب محذوف أو غير موجود');
+      throw sessionEnded('الحساب محذوف أو غير موجود');
     }
 
     // A password reset (Telegram bot) ends every session issued before it.
@@ -59,7 +60,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       const issuedAt = Number(payload?.iat);
       const resetAt = Math.floor(user.passwordResetAt.getTime() / 1000);
       if (!Number.isFinite(issuedAt) || issuedAt < resetAt) {
-        throw new UnauthorizedException('تم تغيير كلمة المرور، سجّل الدخول من جديد');
+        throw sessionEnded('تم تغيير كلمة المرور، سجّل الدخول من جديد');
       }
     }
 
